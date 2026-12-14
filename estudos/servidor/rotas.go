@@ -54,6 +54,7 @@ func registrarRotas(m *http.ServeMux) {
 	registrarExtras(m)
 	registrarMeus(m)
 	registrarSugestoes(m)
+	registrarPlano(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -186,6 +187,7 @@ type cronoIn struct {
 		Titulo    string `json:"titulo"`
 		URL       string `json:"url"`
 		Concluida bool   `json:"concluida"`
+		Duracao   int    `json:"duracao_min"`
 	} `json:"aulas"`
 }
 
@@ -218,12 +220,13 @@ func postCronograma(w http.ResponseWriter, r *http.Request) {
 		if a.Ordem == 0 {
 			a.Ordem = i + 1
 		}
-		_, err := tx.Exec(`INSERT INTO aulas(curso_id,semana,dia,ordem,materia,professor,titulo,url,concluida) VALUES(?,?,?,?,?,?,?,?,?)
+		_, err := tx.Exec(`INSERT INTO aulas(curso_id,semana,dia,ordem,materia,professor,titulo,url,concluida,duracao_min) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,0))
 			ON CONFLICT(curso_id,semana,dia,titulo) DO UPDATE SET ordem=excluded.ordem, concluida=excluded.concluida,
+			 duracao_min=COALESCE(excluded.duracao_min,duracao_min),
 			 materia=COALESCE(NULLIF(materia,''),NULLIF(excluded.materia,'')),
 			 professor=COALESCE(NULLIF(excluded.professor,''),professor),
 			 url=COALESCE(NULLIF(excluded.url,''),url)`,
-			id, a.Semana, a.Dia, a.Ordem, strings.TrimSpace(a.Materia), strings.TrimSpace(a.Professor), strings.TrimSpace(a.Titulo), a.URL, a.Concluida)
+			id, a.Semana, a.Dia, a.Ordem, strings.TrimSpace(a.Materia), strings.TrimSpace(a.Professor), strings.TrimSpace(a.Titulo), a.URL, a.Concluida, a.Duracao)
 		if err == nil {
 			n++
 		}
@@ -793,7 +796,7 @@ func getConfigAPI(w http.ResponseWriter, r *http.Request) {
 		modelo = modeloPadrao
 	}
 	responder(w, map[string]any{"gemini_configurado": chave != "", "gemini_chave": mascara, "gemini_modelo": modelo,
-		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete(), "antigo_dias": diasAntigo()})
+		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete(), "antigo_dias": diasAntigo(), "tempo_alvo_questao": tempoAlvoQuestao()})
 }
 
 func postConfigAPI(w http.ResponseWriter, r *http.Request) {
@@ -807,6 +810,11 @@ func postConfigAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := b["gemini_modelo"]; ok && v != "" {
 		setConfig("gemini_modelo", strings.TrimSpace(v))
+	}
+	if v, ok := b["tempo_alvo_questao"]; ok {
+		if n := atoi(strings.TrimSpace(v)); n >= 10 && n <= 3600 {
+			setConfig("tempo_alvo_questao", strconv.Itoa(n))
+		}
 	}
 	if v, ok := b["antigo_dias"]; ok {
 		if n := atoi(strings.TrimSpace(v)); n >= 3 && n <= 365 {

@@ -127,5 +127,20 @@ CRONOMETRO .... Na barra lateral (Pomodoro 25/5, ajustavel na engrenagem).
                 Escolha a materia e clique em Comecar. O tempo vai para o
                 Painel, o Diario e a meta diaria (Configuracoes).
 
+----------------------------------------------------------
+8) PLANO DO CURSO E TEMPO DE QUESTOES
+----------------------------------------------------------
+PLANO ......... Em Cursos aparece a % concluida. Cada aula tem o seu dia
+                (Semana 1 = segunda-feira que voce informar em "Ajustar o
+                plano"). Aula de um dia que ja passou e nao foi vista vira
+                ACUMULADA e soma no "Para hoje" do dia seguinte. Mostra
+                tambem as horas que faltam na semana (com as atrasadas),
+                no curso todo e a previsao de termino no seu ritmo.
+                Duracao: a extensao le a duracao da aula quando a
+                plataforma mostra; senao usa 30 min (ajustavel).
+TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
+                (fica vermelho ao passar da meta - Configuracoes). Ao fim
+                mostra tempo total e medio; o tempo entra no Painel.
+
 BACKUP: Configuracoes -> "Backup" baixa um .zip com tudo. Guarde no
 computador ou na nuvem de vez em quando.

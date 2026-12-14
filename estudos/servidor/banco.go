@@ -123,6 +123,10 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 		{"anotacoes", "materia", "TEXT"},
 		{"anotacoes", "atualizado_em", "TEXT"},
 		{"anotacoes", "fixada", "INTEGER DEFAULT 0"},
+		{"aulas", "duracao_min", "INTEGER"},   // duração da videoaula, quando a plataforma mostra
+		{"cursos", "data_inicio", "TEXT"},     // segunda-feira da Semana 1 (para saber o que é de hoje)
+		{"cursos", "min_por_aula", "INTEGER"}, // estimativa quando a aula não tem duração
+		{"respostas", "tempo_seg", "INTEGER"}, // tempo para resolver a questão
 	}
 	for _, c := range colunas {
 		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+c.tabela+`') WHERE name=?`, c.coluna).Scan(&tem)

@@ -473,17 +473,25 @@ func getResumoQuestoes(w http.ResponseWriter, r *http.Request) {
 		SUM(EXISTS(SELECT 1 FROM respostas WHERE questao_id=q.id)) AS respondidas,
 		SUM(COALESCE((SELECT correta FROM respostas WHERE questao_id=q.id ORDER BY id DESC LIMIT 1),-1)=1) AS acertos,
 		SUM(COALESCE((SELECT correta FROM respostas WHERE questao_id=q.id ORDER BY id DESC LIMIT 1),-1)=0) AS erros,
-		SUM(COALESCE(q.gabarito,'')='') AS sem_gabarito
+		SUM(COALESCE(q.gabarito,'')='') AS sem_gabarito,
+		(SELECT ROUND(AVG(r.tempo_seg)) FROM respostas r JOIN questoes q2 ON q2.id=r.questao_id WHERE q2.materia=q.materia AND r.tempo_seg>0) AS tempo_medio
 		FROM questoes q GROUP BY q.materia ORDER BY q.materia`))
 	arqs, _ := linhas(db.Query(`SELECT f.id,f.materia,f.nome,f.caminho,a.semana,
 		(SELECT COUNT(*) FROM questoes WHERE arquivo_id=f.id) AS questoes
 		FROM arquivos f LEFT JOIN aulas a ON a.id=f.aula_id WHERE f.tipo='Exercícios' ORDER BY f.materia, a.semana, f.criado_em`))
-	responder(w, map[string]any{"materias": mats, "arquivos": arqs})
+	var tempo struct{ hoje, semana, medio, qhoje int }
+	db.QueryRow(`SELECT COALESCE(SUM(tempo_seg),0), COUNT(*) FROM respostas WHERE date(em)=date('now','localtime')`).Scan(&tempo.hoje, &tempo.qhoje)
+	db.QueryRow(`SELECT COALESCE(SUM(tempo_seg),0) FROM respostas WHERE date(em)>=date('now','localtime','-6 day')`).Scan(&tempo.semana)
+	db.QueryRow(`SELECT COALESCE(ROUND(AVG(tempo_seg)),0) FROM respostas WHERE tempo_seg>0`).Scan(&tempo.medio)
+	alvo := tempoAlvoQuestao()
+	responder(w, map[string]any{"materias": mats, "arquivos": arqs, "tempo": map[string]int{
+		"hoje_seg": tempo.hoje, "questoes_hoje": tempo.qhoje, "semana_seg": tempo.semana, "medio_seg": tempo.medio, "alvo_seg": alvo}})
 }
 
 func postResponder(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		Resposta string `json:"resposta"`
+		TempoSeg int    `json:"tempo_seg"`
 	}
 	lerJSON(r, &b)
 	var gab, tipo, coment string
@@ -499,7 +507,10 @@ func postResponder(w http.ResponseWriter, r *http.Request) {
 		}
 		correta = c
 	}
-	db.Exec(`INSERT INTO respostas(questao_id,resposta,correta) VALUES(?,?,?)`, r.PathValue("id"), b.Resposta, correta)
+	if b.TempoSeg < 0 || b.TempoSeg > 3*3600 {
+		b.TempoSeg = 0
+	}
+	db.Exec(`INSERT INTO respostas(questao_id,resposta,correta,tempo_seg) VALUES(?,?,?,NULLIF(?,0))`, r.PathValue("id"), b.Resposta, correta, b.TempoSeg)
 	responder(w, map[string]any{"correta": correta, "gabarito": gab, "comentario": coment})
 }
 
@@ -771,4 +782,12 @@ func definirNomeDownload(w http.ResponseWriter, nome string) {
 		return r
 	}, nome)
 	w.Header().Set("Content-Disposition", `attachment; filename="`+ascii+`"; filename*=UTF-8''`+urlEscape(nome))
+}
+
+// tempoAlvoQuestao: tempo ideal por questão, em segundos (padrão 2 minutos).
+func tempoAlvoQuestao() int {
+	if n := atoi(getConfig("tempo_alvo_questao")); n > 0 {
+		return n
+	}
+	return 120
 }

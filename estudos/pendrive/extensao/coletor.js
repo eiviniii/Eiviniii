@@ -265,6 +265,22 @@
     return [...card.querySelectorAll('*')].slice(0, 40).some((e) => /(^|[\s_-])(checked|is-checked|conclu\w*|completed?|done|assistid\w*)($|[\s_-])/i.test(e.className?.baseVal ?? e.className ?? ''));
   }
 
+  // duração mostrada no card da aula: "35:20" (min:seg), "1:05:20", "40 min", "1h 10min"
+  function duracaoAula(card) {
+    for (const l of linhas(card)) {
+      const t = l.trim().toLowerCase();
+      let m = t.match(/^(?:dura[cç][aã]o:?\s*)?(\d{1,2}):(\d{2}):(\d{2})$/);
+      if (m) return +m[1] * 60 + +m[2] + Math.round(+m[3] / 60);
+      m = t.match(/^(?:dura[cç][aã]o:?\s*)?(\d{1,3}):(\d{2})$/);
+      if (m) return Math.max(1, +m[1] + Math.round(+m[2] / 60));
+      if (/^(?:dura[cç][aã]o:?\s*)?\d+\s*(h|hr|horas?)?\s*\d*\s*(min|minutos)?$/.test(t) && /min|h/.test(t)) {
+        const v = minutos(t);
+        if (v > 0 && v <= 600) return v;
+      }
+    }
+    return 0;
+  }
+
   function partesDaAula(card) {
     const ls = linhas(card).filter((l) => !RE_IGNORAR.test(l) && !ehDia(l) && !ehSemana(l));
     let professor = '', materia = '', titulo = '';
@@ -286,7 +302,7 @@
     }
     const link = card.tagName === 'A' ? card : card.querySelector('a[href]') || card.closest('a[href]');
     const href = link?.href && !/^javascript:|#$/.test(link.getAttribute('href') || '') ? link.href : '';
-    return { titulo: titulo.trim(), materia: materia.replace(/\s*[-–|:]\s*$/, '').trim(), professor: professor.trim(), url: href, concluida: concluidaNaPlataforma(card) };
+    return { titulo: titulo.trim(), materia: materia.replace(/\s*[-–|:]\s*$/, '').trim(), professor: professor.trim(), url: href, concluida: concluidaNaPlataforma(card), duracao_min: duracaoAula(card) };
   }
 
   function cardsDeAula(ap) {

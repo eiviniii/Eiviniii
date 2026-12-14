@@ -89,3 +89,7 @@ textarea.editor { min-height: 52vh; resize: vertical; font-size: 15px; line-heig
 .lembrete { position: fixed; right: 18px; bottom: 18px; z-index: 9; width: min(470px, calc(100% - 36px)); background: var(--card); border: 1px solid var(--pri);
   border-radius: var(--raio); box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 14px 16px; animation: subir .3s ease-out; }
 @keyframes subir { from { transform: translateY(20px); opacity: 0; } }
+.plano { border-top: 1px solid var(--borda); padding-top: 12px; margin-top: 12px; } .card > .plano:first-child { border-top: 0; padding-top: 0; margin-top: 0; }
+.plano .hoje-grade > div { border: 1px solid var(--borda); border-radius: 10px; padding: 10px 12px; } .plano .hoje-grade .alerta .n { color: var(--erro); }
+.aula.atrasada { border-color: var(--erro); background: var(--erro-claro); } .dia.hoje { border: 2px solid var(--pri); }
+.relogio-q { font-variant-numeric: tabular-nums; font-weight: 600; } .relogio-q.estourou { color: var(--erro); }

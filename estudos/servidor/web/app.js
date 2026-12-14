@@ -28,6 +28,10 @@ const fmtTam = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e
 const cor = (p) => p >= 80 ? 'var(--ok)' : p >= 60 ? 'var(--alerta)' : 'var(--erro)';
 const tipoIcone = (t) => ({ 'Apresentação': '📊', 'Exercícios': '📝', 'Mapa mental': '🧠', 'Resumo': '📋', 'Lei seca': '⚖️', 'Apostila/Livro': '📚', 'Provas anteriores': '🗂️', 'Anotação': '🗒️' }[t] || '📄');
 
+const fmtHoras = (m) => m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? String(m % 60).padStart(2, '0') : ''}` : `${m || 0}min`;
+const fmtSeg = (s) => { s = Math.round(s || 0); return s >= 3600 ? `${Math.floor(s / 3600)}h${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const fmtDiaCurto = (d) => new Date(d + 'T12:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+
 function abrirModal(html) { $('#modal-corpo').innerHTML = html; $('#modal').hidden = false; }
 function fecharModal() { $('#modal').hidden = true; $('#modal-corpo').innerHTML = ''; }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') fecharModal(); });
@@ -63,7 +67,8 @@ window.addEventListener('hashchange', () => { navegar(); if (typeof atualizarCon
 
 // ---------------- Painel ----------------
 rotas.painel = async () => {
-  const [p, h, cr] = await Promise.all([api('painel'), api('hoje'), api('sessoes/resumo')]);
+  const [p, h, cr, planos] = await Promise.all([api('painel'), api('hoje'), api('sessoes/resumo'), api('plano')]);
+  h.planos = planos;
   const a = p.atual || {};
   const resolvidas = a.questoes ?? ((a.acertos ?? 0) + (a.erros ?? 0) || null);
   const taxa = a.acertos != null && resolvidas ? Math.round((a.acertos / resolvidas) * 100) : null;
@@ -116,12 +121,30 @@ function cardHoje(h) {
     <a href="javascript:void 0" onclick="$('#crMat').focus()"><div class="n">${fmtMin(h.minutos)}</div><div class="dica">🍅 no cronômetro${meta != null ? ` · ${meta}% da meta` : ''}</div>
       ${meta != null ? `<div class="progresso"><div style="width:${meta}%"></div></div>` : ''}</a>
   </div>
-  ${h.proximas_aulas.length || h.eventos.length ? `<div class="duas" style="margin-top:14px">
-    <div>${h.proximas_aulas.length ? `<h3>▶ Próximas aulas do cronograma</h3><table class="tabela">${h.proximas_aulas.map((a) => `<tr><td><b>${esc(a.materia)}</b><div>${esc(a.titulo)}</div></td><td class="dica">S${a.semana} · ${esc(a.dia)}</td>
-      <td><a class="btn peq" href="#/cursos/${a.curso_id}">Abrir</a></td></tr>`).join('')}</table>` : ''}</div>
+  ${(h.planos || []).map(planoResumoHTML).join('')}
+  ${h.eventos.length ? `<div style="margin-top:14px">
     <div>${h.eventos.length ? `<h3>📜 Próximas datas do edital</h3><table class="tabela">${h.eventos.map((e) => `<tr><td>${esc(e.evento)}<div class="dica">${esc(e.concurso)}</div></td>
       <td class="dica">${fmtData(e.data)}</td><td class="contagem">${dias(e.data) === 0 ? 'hoje' : dias(e.data) + ' dias'}</td></tr>`).join('')}</table>` : ''}</div>
   </div>` : ''}</div>`;
+}
+
+// resumo do curso: % concluído, aulas de hoje + acumuladas, horas da semana e do curso
+function planoResumoHTML(pl, noCurso) {
+  const lista = pl.para_hoje.slice(0, 8);
+  return `<div class="plano">
+    <div class="linha" style="justify-content:space-between"><h3 style="margin:0">🎓 ${esc(pl.nome)} <span style="color:var(--ok)">${pl.pct}% concluído</span></h3>${noCurso ? '' : `<a class="btn peq" href="#/cursos/${pl.curso_id}">Abrir curso</a>`}</div>
+    <div class="barra" style="grid-template-columns:1fr 70px"><div class="trilho"><div class="enc" style="width:${pl.pct}%;background:var(--ok)"></div></div><span class="num">${pl.pct}%</span></div>
+    <div class="hoje-grade">
+      <div class="${pl.atrasadas_qtd ? 'alerta' : ''}"><div class="n">${pl.hoje_qtd + pl.atrasadas_qtd}</div><div class="dica">aulas para hoje${pl.atrasadas_qtd ? ` (${pl.hoje_qtd} do dia + <b style="color:var(--erro)">${pl.atrasadas_qtd} acumuladas</b>)` : ''} · ~${fmtHoras(pl.para_hoje_min)}</div></div>
+      <div><div class="n">${fmtHoras(pl.semana_min_com_atraso)}</div><div class="dica">faltam na semana ${pl.semana_atual > 0 ? pl.semana_atual : ''} (${pl.semana.restantes} aulas${pl.semana_min_com_atraso > pl.semana.minutos_restantes ? ' + atrasadas' : ''})</div></div>
+      <div><div class="n">${fmtHoras(pl.min_restantes)}</div><div class="dica">faltam no curso (${pl.restantes} de ${pl.total} aulas)</div></div>
+      <div><div class="n" style="font-size:18px">${pl.fim_no_ritmo ? fmtData(pl.fim_no_ritmo) : '—'}</div><div class="dica">término no seu ritmo${pl.fim_cronograma ? ` · cronograma: ${fmtData(pl.fim_cronograma)}` : ''}</div></div>
+    </div>
+    ${lista.length ? `<table class="tabela" style="margin-top:8px">${lista.map((a) => `<tr><td>${a.atrasada ? '<span class="tag t-dif">acumulada</span>' : '<span class="tag">hoje</span>'}</td>
+      <td><b>${esc(a.materia)}</b> · ${esc(a.titulo)}</td><td class="dica">S${a.semana} ${esc(a.dia)}</td><td class="dica">~${fmtHoras(a.minutos)}</td></tr>`).join('')}
+      ${pl.para_hoje.length > lista.length ? `<tr><td colspan="4" class="dica">+ ${pl.para_hoje.length - lista.length} aula(s)${noCurso ? ' — veja nas semanas abaixo' : ` — <a href="#/cursos/${pl.curso_id}">ver no curso</a>`}</td></tr>` : ''}</table>`
+      : `<p class="dica">✅ Nada pendente para hoje neste curso.</p>`}
+  </div>`;
 }
 
 function cardCronometro(cr) {
@@ -140,43 +163,59 @@ function cardCronometro(cr) {
 // ---------------- Cursos ----------------
 rotas.cursos = async (id) => {
   if (id) return cursoDetalhe(id);
-  const cursos = await api('cursos');
+  const [cursos, planos] = await Promise.all([api('cursos'), api('plano')]);
+  const pl = Object.fromEntries(planos.map((p) => [p.curso_id, p]));
   app.innerHTML = `<h1>Meus cursos</h1>
-  ${cursos.length ? `<div class="lista-mat">${cursos.map((c) => `
+  ${cursos.length ? `<div class="lista-mat">${cursos.map((c) => { const p = pl[c.id]; return `
     <div class="card" onclick="location.hash='#/cursos/${c.id}'"><h2>${esc(c.nome)}</h2>
-    <div class="dica">${c.semanas || 0} semanas · ${c.aulas} aulas</div>
-    <div class="progresso"><div style="width:${c.aulas ? (c.estudadas / c.aulas) * 100 : 0}%"></div></div>
-    <div class="dica">${c.estudadas} de ${c.aulas} estudadas</div></div>`).join('')}</div>` :
+    <div class="linha" style="justify-content:space-between"><b style="font-size:26px">${p ? p.pct : 0}%</b><span class="dica">concluído</span></div>
+    <div class="progresso"><div style="width:${p ? p.pct : 0}%"></div></div>
+    <div class="dica">${c.estudadas} de ${c.aulas} aulas · ${c.semanas || 0} semanas</div>
+    ${p ? `<div class="dica">📌 Hoje: ${p.hoje_qtd + p.atrasadas_qtd} aulas${p.atrasadas_qtd ? ` (<b style="color:var(--erro)">${p.atrasadas_qtd} acumuladas</b>)` : ''} · faltam ${fmtHoras(p.min_restantes)} no curso</div>` : ''}</div>`; }).join('')}</div>` :
     `<div class="vazio">Nenhum curso ainda. Abra o cronograma do curso na plataforma e clique em <b>Capturar cronograma</b> na extensão.</div>`}`;
 };
 
 async function cursoDetalhe(id) {
-  const { curso, aulas } = await api('cursos/' + id);
+  const [{ curso, aulas }, pl] = await Promise.all([api('cursos/' + id), api('cursos/' + id + '/plano')]);
+  const hojeStr = new Date().toLocaleDateString('sv');
   const semanas = {};
   aulas.forEach((a) => ((semanas[a.semana || 0] ??= {})[a.dia || 'Sem dia'] ??= []).push(a));
   aulas.forEach((a) => { a.feita = !!(a.estudada_em || a.concluida); });
   const feitas = aulas.filter((a) => a.feita).length;
-  // abre a primeira semana (numerada) que ainda tem aula pendente
-  const semanaAtual = aulas.find((a) => !a.feita && a.semana)?.semana ?? aulas.find((a) => !a.feita)?.semana;
+  aulas.forEach((a) => { a.data = pl.datas[a.id]; a.atrasada = !a.feita && a.data && a.data < hojeStr; a.deHoje = a.data === hojeStr; });
+  // abre a semana de hoje (e a primeira com aula atrasada)
+  const semanaAtual = aulas.find((a) => a.atrasada)?.semana ?? (pl.semana_atual > 0 ? pl.semana_atual : aulas.find((a) => !a.feita && a.semana)?.semana);
   app.innerHTML = `<p><a href="#/cursos">← Cursos</a></p>
   <div class="linha" style="justify-content:space-between"><h1>${esc(curso.nome)}</h1>
     <button class="btn perigo peq" onclick="apagarCurso(${curso.id})">Apagar curso</button></div>
-  <div class="progresso"><div style="width:${aulas.length ? (feitas / aulas.length) * 100 : 0}%"></div></div>
-  <p class="dica">${feitas} de ${aulas.length} aulas estudadas. Clique numa aula para ver materiais, vídeo e anotações.</p>
+  <div class="card">${planoResumoHTML(pl, true)}
+    <details style="margin-top:10px"><summary class="dica">⚙️ Ajustar o plano (início da Semana 1 e duração das aulas)</summary>
+      <p class="dica">${pl.inicio_estimado ? '⚠️ A data de início foi <b>estimada</b>. Informe quando começou a Semana 1 para o sistema saber o que é de hoje e o que acumulou.' : 'A Semana 1 começou na segunda-feira ' + fmtData(pl.data_inicio) + '.'}
+      Aulas sem duração na plataforma contam ${pl.min_por_aula} min.</p>
+      <div class="linha"><label>Início da Semana 1 <input type="date" id="plInicio" value="${pl.data_inicio}"></label>
+      <label>Minutos por aula <input type="text" inputmode="numeric" id="plMin" value="${pl.min_por_aula}" style="max-width:90px"></label>
+      <button class="btn pri" onclick="salvarPlano(${curso.id})">Salvar</button></div></details></div>
+  <p class="dica">${feitas} de ${aulas.length} aulas estudadas. Clique numa aula para ver materiais, vídeo e anotações. <span class="tag t-dif">acumulada</span> = do dia que já passou e ainda não vista.</p>
   ${Object.keys(semanas).sort((a, b) => a - b).map((s) => {
     const dias = semanas[s];
     const total = Object.values(dias).flat();
-    return `<details class="semana" ${+s === semanaAtual ? 'open' : ''}><summary>${+s ? 'Semana ' + s : 'Extras e bônus'}
-      <span class="tag">${total.filter((a) => a.feita).length}/${total.length}</span></summary>
+    const atras = total.filter((a) => a.atrasada).length;
+    return `<details class="semana" ${+s === semanaAtual || atras || +s === pl.semana_atual ? 'open' : ''}><summary>${+s ? 'Semana ' + s : 'Extras e bônus'}
+      <span class="tag">${total.filter((a) => a.feita).length}/${total.length}</span>${atras ? `<span class="tag t-dif">${atras} acumuladas</span>` : ''}${+s === pl.semana_atual ? '<span class="tag">semana atual</span>' : ''}</summary>
       <div class="dias">${Object.entries(dias).map(([dia, lista]) => `
-        <div class="dia"><h4>${esc(dia)} <span class="tag">${lista.length} aulas</span></h4>
-        ${lista.map((a) => `<div class="aula ${a.feita ? 'feita' : ''}" onclick="abrirAula(${a.id}, ${curso.id})">
-          <div class="mat">${a.feita ? '✅ ' : ''}${esc(a.materia || 'Matéria?')}</div>
+        <div class="dia ${lista.some((a) => a.deHoje) ? 'hoje' : ''}"><h4>${esc(dia)}${lista[0]?.data ? ` <span class="dica">${fmtData(lista[0].data)}</span>` : ''} <span class="tag">${lista.length} aulas</span>${lista.some((a) => a.deHoje) ? '<span class="tag">hoje</span>' : ''}</h4>
+        ${lista.map((a) => `<div class="aula ${a.feita ? 'feita' : ''} ${a.atrasada ? 'atrasada' : ''}" onclick="abrirAula(${a.id}, ${curso.id})">
+          <div class="mat">${a.feita ? '✅ ' : a.atrasada ? '⏳ ' : ''}${esc(a.materia || 'Matéria?')}${a.duracao_min ? ` <span class="dica">${fmtHoras(a.duracao_min)}</span>` : ''}</div>
           <div>${esc(a.titulo)}</div>
           <div class="prof">${esc(a.professor || '')} ${a.arquivos ? `· 📄${a.arquivos}` : ''} ${a.videos ? `· 🎬${a.videos}` : ''}</div>
         </div>`).join('')}</div>`).join('')}</div></details>`;
   }).join('')}`;
   window._aulas = Object.fromEntries(aulas.map((a) => [a.id, a]));
+}
+
+async function salvarPlano(id) {
+  await api(`cursos/${id}/plano`, { json: { data_inicio: $('#plInicio').value, min_por_aula: +$('#plMin').value } });
+  cursoDetalhe(id);
 }
 
 async function abrirAula(id, cursoId) {
@@ -393,6 +432,10 @@ rotas.config = async () => {
     <p class="dica">Minutos por dia no cronômetro. Aparece no painel e na barra lateral.</p>
     <div class="linha"><input type="text" id="meta" inputmode="numeric" placeholder="ex.: 180" value="${cfg.meta_minutos || ''}" style="max-width:140px">
     <button class="btn pri" onclick="salvarMeta()">Salvar</button><span class="dica" id="metaMsg"></span></div></div>
+  <div class="card"><h2>⏱️ Tempo por questão</h2>
+    <p class="dica">Meta de tempo para resolver cada questão. O relógio fica vermelho quando passa. Cebraspe (certo/errado) costuma pedir ~1 min; múltipla escolha, 2 a 3 min.</p>
+    <div class="linha"><select id="tempoAlvo" style="max-width:200px">${[60, 90, 120, 150, 180, 240].map((v) => `<option value="${v}" ${v === cfg.tempo_alvo_questao ? 'selected' : ''}>${fmtSeg(v)} por questão</option>`).join('')}</select>
+    <button class="btn pri" onclick="api('config',{json:{tempo_alvo_questao:$('#tempoAlvo').value}}).then(()=>$('#taMsg').textContent='✔ Salvo!')">Salvar</button><span class="dica" id="taMsg"></span></div></div>
   <div class="card"><h2>🔔 Lembretes de revisão</h2>
     <p class="dica">De tempos em tempos o sistema pede para revisar um assunto antigo ou com dificuldade (na página e, com a extensão, também como notificação no navegador). Não aparece durante o foco do cronômetro.</p>
     <div class="linha"><select id="lembreteMin" style="max-width:240px">${[[0, 'Desligado'], [30, 'A cada 30 min'], [60, 'A cada 1 hora'], [90, 'A cada 1h30'], [120, 'A cada 2 horas'], [180, 'A cada 3 horas'], [360, 'A cada 6 horas']].map(([v, t]) => `<option value="${v}" ${v === cfg.lembrete_min ? 'selected' : ''}>${t}</option>`).join('')}</select>
@@ -474,7 +517,13 @@ rotas.questoes = async (materia, modo = 'novas') => {
   const r = await api('questoes/resumo');
   const porMat = {};
   r.arquivos.forEach((a) => (porMat[a.materia] ??= []).push(a));
+  const tq = r.tempo || {};
   app.innerHTML = `<h1>✍️ Banco de questões</h1>
+  <div class="grade" style="margin-bottom:16px">
+    <div class="card kpi"><div class="rot">⏱️ Resolvendo hoje</div><div class="val">${fmtSeg(tq.hoje_seg)}</div><div class="sub">${tq.questoes_hoje || 0} questões</div></div>
+    <div class="card kpi"><div class="rot">📅 Últimos 7 dias</div><div class="val">${fmtSeg(tq.semana_seg)}</div></div>
+    <div class="card kpi"><div class="rot">⌛ Tempo médio por questão</div><div class="val" style="color:${tq.medio_seg > tq.alvo_seg ? 'var(--erro)' : 'var(--ok)'}">${tq.medio_seg ? fmtSeg(tq.medio_seg) : '—'}</div><div class="sub">meta: ${fmtSeg(tq.alvo_seg)} (mude em Configurações)</div></div>
+  </div>
   <p class="dica">As listas de <b>Exercícios</b> baixadas viram questões automaticamente (enunciado, alternativas e gabarito). Seus acertos e erros ficam salvos.</p>
   <div class="card"><div class="linha">
     <a class="btn pri" href="#/questoes/__todas/novas">▶ Questões novas (todas as matérias)</a>
@@ -483,7 +532,7 @@ rotas.questoes = async (materia, modo = 'novas') => {
   ${r.materias.length ? `<div class="lista-mat">${r.materias.map((m) => {
     const resp = m.respondidas || 0, pct = resp ? Math.round((m.acertos / resp) * 100) : null;
     return `<div class="card"><h2>${esc(m.materia)}</h2>
-      <div class="dica">${m.total} questões · ${resp} respondidas${m.sem_gabarito ? ` · ${m.sem_gabarito} sem gabarito` : ''}</div>
+      <div class="dica">${m.total} questões · ${resp} respondidas${m.sem_gabarito ? ` · ${m.sem_gabarito} sem gabarito` : ''}${m.tempo_medio ? ` · ⏱️ ${fmtSeg(m.tempo_medio)}/questão` : ''}</div>
       ${pct != null ? `<div class="barra" style="grid-template-columns:1fr 50px"><div class="trilho"><div class="enc" style="width:${pct}%;background:${cor(pct)}"></div></div><span class="num">${pct}%</span></div>` : ''}
       <p class="linha"><a class="btn pri peq" href="#/questoes/${enc(m.materia)}/novas">Novas</a>
       <a class="btn peq" href="#/questoes/${enc(m.materia)}/erradas">Erradas (${m.erros || 0})</a>
@@ -505,42 +554,68 @@ async function iniciarQuiz(materia, modo) {
   const q = new URLSearchParams({ modo, limite: 200, aleatorio: modo === 'novas' ? '0' : '1' });
   if (materia !== '__todas') q.set('materia', materia);
   const lista = await api('questoes?' + q);
-  quiz = { lista, i: 0, acertos: 0, erros: 0, materia, modo };
+  const cfg = await api('config');
+  quiz = { lista, i: 0, acertos: 0, erros: 0, materia, modo, tempoTotal: 0, respondidas: 0, alvo: cfg.tempo_alvo_questao || 120, salvo: false };
   mostrarQuestao();
 }
 
+let relogioQuestao = null;
+function pararRelogioQuestao() { clearInterval(relogioQuestao); relogioQuestao = null; }
+// guarda o tempo da rodada como tempo de estudo (aparece no painel e no diário)
+function salvarTempoQuiz() {
+  if (!quiz || quiz.salvo || quiz.tempoTotal < 60) return;
+  quiz.salvo = true;
+  const materia = quiz.materia === '__todas' ? (quiz.lista[0]?.materia || 'Questões') : quiz.materia;
+  api('sessoes', { json: { materia, minutos: Math.round(quiz.tempoTotal / 60), tipo: 'questoes' } }).catch(() => {});
+}
+window.addEventListener('hashchange', () => { if (quiz && !location.hash.startsWith('#/questoes/')) { pararRelogioQuestao(); salvarTempoQuiz(); } });
+
 function mostrarQuestao() {
   const { lista, i, materia } = quiz;
+  pararRelogioQuestao();
   const titulo = materia === '__todas' ? 'Todas as matérias' : materia;
   if (i >= lista.length) {
     const tot = quiz.acertos + quiz.erros;
     app.innerHTML = `<p><a href="#/questoes">← Questões</a></p><h1>${esc(titulo)}</h1>
     <div class="card"><h2>${lista.length ? '🏁 Fim da rodada' : 'Nada por aqui'}</h2>
     ${tot ? `<p>✅ ${quiz.acertos} acertos · ❌ ${quiz.erros} erros · <b>${Math.round((quiz.acertos / tot) * 100)}%</b></p>` : `<p class="dica">${lista.length ? '' : 'Não há questões nesse filtro.'}</p>`}
-    <p class="linha"><a class="btn pri" href="#/questoes">Voltar</a>${quiz.erros ? `<a class="btn" href="#/questoes/${enc(materia)}/erradas">🔁 Refazer erradas</a>` : ''}</p></div>`;
+    ${quiz.respondidas ? `<p>⏱️ Tempo total: <b>${fmtSeg(quiz.tempoTotal)}</b> · média de <b style="color:${quiz.tempoTotal / quiz.respondidas > quiz.alvo ? 'var(--erro)' : 'var(--ok)'}">${fmtSeg(quiz.tempoTotal / quiz.respondidas)}</b> por questão (meta: ${fmtSeg(quiz.alvo)})</p>` : ''}
+    <p class="linha"><a class="btn pri" href="#/questoes" onclick="salvarTempoQuiz()">Voltar</a>${quiz.erros ? `<a class="btn" href="#/questoes/${enc(materia)}/erradas">🔁 Refazer erradas</a>` : ''}</p></div>`;
     return;
   }
   const x = lista[i];
   const opcoes = x.tipo === 'CE' ? [['Certo', 'Certo'], ['Errado', 'Errado']] : x.alternativas.map((a) => [a.letra, `<b>${esc(a.letra)})</b> ${esc(a.texto)}`]);
   app.innerHTML = `<p><a href="#/questoes">← Questões</a></p>
-  <div class="linha" style="justify-content:space-between"><h1>${esc(titulo)}</h1><span class="dica">Questão ${i + 1} de ${lista.length} · ✅ ${quiz.acertos} · ❌ ${quiz.erros}</span></div>
+  <div class="linha" style="justify-content:space-between"><h1>${esc(titulo)}</h1><span class="dica">Questão ${i + 1} de ${lista.length} · ✅ ${quiz.acertos} · ❌ ${quiz.erros}
+    · <span class="relogio-q" id="tq" title="Tempo nesta questão (meta ${fmtSeg(quiz.alvo)})">⏱️ 0:00</span>${quiz.respondidas ? ` · média ${fmtSeg(quiz.tempoTotal / quiz.respondidas)}` : ''}</span></div>
   <div class="card">
     <div class="dica">${esc(x.materia)} · ${esc(x.arquivo || '')} · nº ${x.numero}${x.vezes ? ` · já respondida ${x.vezes}x` : ''}</div>
     <p style="white-space:pre-wrap;font-size:16px">${esc(x.enunciado)}</p>
     <div id="opcoes">${opcoes.map(([v, h]) => `<button class="btn alt" data-v="${esc(v)}" onclick="responder(${js(v)})">${h}</button>`).join('')}</div>
     <div id="retorno"></div>
   </div>`;
+  quiz.inicioQ = Date.now();
+  relogioQuestao = setInterval(() => {
+    const el = $('#tq'); if (!el) return pararRelogioQuestao();
+    const seg = (Date.now() - quiz.inicioQ) / 1000;
+    el.textContent = '⏱️ ' + fmtSeg(seg);
+    el.classList.toggle('estourou', seg > quiz.alvo);
+  }, 1000);
 }
 
 async function responder(v) {
   const x = quiz.lista[quiz.i];
   document.querySelectorAll('#opcoes .alt').forEach((b) => (b.disabled = true));
-  const r = await api(`questoes/${x.id}/responder`, { json: { resposta: v } });
+  const tempo = Math.round((Date.now() - quiz.inicioQ) / 1000);
+  pararRelogioQuestao();
+  quiz.tempoTotal += tempo; quiz.respondidas++;
+  const r = await api(`questoes/${x.id}/responder`, { json: { resposta: v, tempo_seg: tempo } });
   const marcar = (val, cls) => document.querySelector(`#opcoes .alt[data-v="${CSS.escape(val)}"]`)?.classList.add(cls);
   if (r.correta === 1) { quiz.acertos++; marcar(v, 'certa'); }
   else if (r.correta === 0) { quiz.erros++; marcar(v, 'errada'); marcar(r.gabarito, 'certa'); }
   const pergunta = `Explique esta questão de forma simples, dizendo por que a resposta correta é ${r.gabarito || '(descubra qual é)'} e por que as outras estão erradas:\n\n${x.enunciado}\n${(x.alternativas || []).map((a) => a.letra + ') ' + a.texto).join('\n')}`;
-  $('#retorno').innerHTML = `<p style="margin-top:12px"><b>${r.correta === 1 ? '✅ Acertou!' : r.correta === 0 ? `❌ Errou. Gabarito: ${esc(r.gabarito)}` : '⚠️ Esta questão está sem gabarito no PDF.'}</b></p>
+  $('#retorno').innerHTML = `<p style="margin-top:12px"><b>${r.correta === 1 ? '✅ Acertou!' : r.correta === 0 ? `❌ Errou. Gabarito: ${esc(r.gabarito)}` : '⚠️ Esta questão está sem gabarito no PDF.'}</b>
+    <span class="dica"> · ⏱️ ${fmtSeg(tempo)} ${tempo > quiz.alvo ? '<span style="color:var(--erro)">(acima da meta de ' + fmtSeg(quiz.alvo) + ')</span>' : '(dentro da meta)'}</span></p>
     ${r.comentario ? `<p class="dica" style="white-space:pre-wrap">${esc(r.comentario)}</p>` : ''}
     <p class="linha"><button class="btn pri" onclick="quiz.i++; mostrarQuestao()">Próxima →</button>
     <button class="btn" onclick='explicarQuestao(${esc(JSON.stringify(pergunta))})'>🤖 Explicar com IA</button>
