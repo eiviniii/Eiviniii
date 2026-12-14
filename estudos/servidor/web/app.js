@@ -396,6 +396,9 @@ rotas.config = async () => {
   <div class="card"><h2>🔔 Lembretes de revisão</h2>
     <p class="dica">De tempos em tempos o sistema pede para revisar um assunto antigo ou com dificuldade (na página e, com a extensão, também como notificação no navegador). Não aparece durante o foco do cronômetro.</p>
     <div class="linha"><select id="lembreteMin" style="max-width:240px">${[[0, 'Desligado'], [30, 'A cada 30 min'], [60, 'A cada 1 hora'], [90, 'A cada 1h30'], [120, 'A cada 2 horas'], [180, 'A cada 3 horas'], [360, 'A cada 6 horas']].map(([v, t]) => `<option value="${v}" ${v === cfg.lembrete_min ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    </div>
+    <p class="dica" style="margin-top:10px">Considerar uma aula "antiga" depois de quantos dias sem revisar?</p>
+    <div class="linha"><select id="antigoDias" style="max-width:240px">${[7, 10, 15, 20, 30, 45].map((v) => `<option value="${v}" ${v === cfg.antigo_dias ? 'selected' : ''}>${v} dias${v === 20 ? ' (padrão)' : ''}</option>`).join('')}</select>
     <button class="btn pri" onclick="salvarLembrete()">Salvar</button><span class="dica" id="lemMsg"></span></div></div>
   <div class="card"><h2>💾 Cópia de segurança</h2>
     <p class="dica">Baixa um .zip com o banco e todos os materiais. Guarde no computador ou na nuvem: se o pendrive estragar, é só descompactar a pasta <code>dados</code> num pendrive novo.</p>
@@ -413,7 +416,7 @@ rotas.config = async () => {
   </ol><p class="dica">Pasta de dados: <code>${esc(st.dados)}</code></p></div>`;
 };
 async function salvarLembrete() {
-  await api('config', { json: { lembrete_min: $("#lembreteMin").value } });
+  await api('config', { json: { lembrete_min: $("#lembreteMin").value, antigo_dias: $('#antigoDias').value } });
   $('#lemMsg').textContent = '✔ Salvo!';
 }
 async function salvarMeta() {
@@ -1038,7 +1041,7 @@ rotas.revisoes = async () => {
   app.innerHTML = `<h1>🔁 Revisões</h1>
   <div class="card"><h2>🧠 Revisão inteligente (${sg.sugestoes.length})</h2>
     <p class="dica">Assuntos que o sistema separou para você: <b>🔥 com dificuldade</b> (muitos erros nas questões, nos flashcards ou na plataforma) e
-    <b>🕰️ antigos</b> (estudados há muito tempo ou matérias paradas). ${sg.intervalo ? `De ${sg.intervalo} em ${sg.intervalo} minutos aparece um lembrete com um deles` : 'Os lembretes automáticos estão desligados'} — ajuste em <a href="#/config">Configurações</a>.</p>
+    <b>🕰️ antigos</b> (aulas sem revisão há ${sg.antigo_dias} dias ou mais, matérias paradas há 2 semanas). ${sg.intervalo ? `De ${sg.intervalo} em ${sg.intervalo} minutos aparece um lembrete com um deles` : 'Os lembretes automáticos estão desligados'} — ajuste em <a href="#/config">Configurações</a>.</p>
     ${sg.sugestoes.length ? sg.sugestoes.map((x) => `<div class="resultado sug" data-chave="${esc(x.chave)}">${htmlSugestao(x)}</div>`).join('')
       : '<div class="vazio">Nenhum assunto pedindo revisão agora. 👏 Continue resolvendo questões e marcando as aulas: o sistema aprende onde você erra.</div>'}
   </div>

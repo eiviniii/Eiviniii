@@ -34,7 +34,15 @@ func registrarSugestoes(m *http.ServeMux) {
 }
 
 // Depois de revisado, o assunto só volta a ser sugerido após este prazo (se continuar difícil/antigo).
-var esperaPorTipo = map[string]int{"dificuldade": 5, "antigo": 21}
+var esperaPorTipo = map[string]int{"dificuldade": 5, "antigo": 7}
+
+// diasAntigo: depois de quantos dias sem rever uma aula ela entra como "antigo" (Configurações; padrão 20).
+func diasAntigo() int {
+	if n := atoi(getConfig("antigo_dias")); n >= 3 && n <= 365 {
+		return n
+	}
+	return 20
+}
 
 func calcularSugestoes() []sugestao {
 	var l []sugestao
@@ -106,7 +114,8 @@ func calcularSugestoes() []sugestao {
 			julianday('now','localtime') - julianday(MAX(a.estudada_em,
 				COALESCE((SELECT MAX(feita_em) FROM revisoes r WHERE r.aula_id=a.id), a.estudada_em),
 				COALESCE((SELECT feita_em FROM sugestoes_estado s WHERE s.chave='aula:'||a.id), a.estudada_em))) AS dias
-		FROM aulas a WHERE a.estudada_em IS NOT NULL AND dias >= 45`); err == nil {
+		FROM aulas a WHERE a.estudada_em IS NOT NULL AND dias >= ?
+		  AND a.id NOT IN (SELECT aula_id FROM (`+sqlRevisoesVencidas+`))`, diasAntigo()); err == nil {
 		for rows.Next() {
 			var id, curso int64
 			var mat, tit string
@@ -114,7 +123,7 @@ func calcularSugestoes() []sugestao {
 			rows.Scan(&id, &curso, &mat, &tit, &dias)
 			add(sugestao{Chave: fmt.Sprintf("aula:%d", id), Tipo: "antigo", Materia: mat, Assunto: tit, Busca: tit, AulaID: id, CursoID: curso,
 				Motivo: fmt.Sprintf("Você viu esta aula há %d dias e não revisou desde então.", int(dias)),
-				Pontos: math.Min(12, 3+dias/15)})
+				Pontos: math.Min(12, 3+dias/10)})
 		}
 		rows.Close()
 	}
@@ -164,8 +173,16 @@ func calcularSugestoes() []sugestao {
 		}
 		fora = append(fora, s)
 	}
-	// "matéria parada" é redundante quando já há uma aula antiga da mesma matéria na lista
+	// "matéria parada" é redundante quando já há uma aula antiga (ou revisão pendente) da mesma matéria
 	temAula := map[string]bool{}
+	if rows, err := db.Query(`SELECT DISTINCT COALESCE(materia,'') FROM (` + sqlRevisoesVencidas + `)`); err == nil {
+		for rows.Next() { // matéria com revisão 1/7/30 pendente já está sendo cobrada
+			var m string
+			rows.Scan(&m)
+			temAula[m] = true
+		}
+		rows.Close()
+	}
 	for _, s := range fora {
 		if strings.HasPrefix(s.Chave, "aula:") {
 			temAula[s.Materia] = true
@@ -192,7 +209,7 @@ func getSugestoes(w http.ResponseWriter, r *http.Request) {
 	if l == nil {
 		l = []sugestao{}
 	}
-	responder(w, map[string]any{"sugestoes": l, "intervalo": intervaloLembrete()})
+	responder(w, map[string]any{"sugestoes": l, "intervalo": intervaloLembrete(), "antigo_dias": diasAntigo()})
 }
 
 func postSugestao(w http.ResponseWriter, r *http.Request) {

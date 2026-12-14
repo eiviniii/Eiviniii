@@ -118,7 +118,7 @@ REVISOES ...... Toda aula marcada como estudada volta para revisar depois
                 de 1, 7 e 30 dias. O numero vermelho no menu avisa.
                 REVISAO INTELIGENTE: o sistema separa assuntos com
                 DIFICULDADE (muitos erros nas questoes, flashcards ou na
-                plataforma) e ANTIGOS (aula vista ha mais de 45 dias,
+                plataforma) e ANTIGOS (aula sem revisao ha 20 dias - ajustavel -,
                 materia parada ha 2 semanas). De tempos em tempos aparece
                 um lembrete "Hora de revisar" (na pagina e, com a
                 extensao, como notificacao do navegador). Nao aparece

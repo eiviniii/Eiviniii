@@ -793,7 +793,7 @@ func getConfigAPI(w http.ResponseWriter, r *http.Request) {
 		modelo = modeloPadrao
 	}
 	responder(w, map[string]any{"gemini_configurado": chave != "", "gemini_chave": mascara, "gemini_modelo": modelo,
-		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete()})
+		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete(), "antigo_dias": diasAntigo()})
 }
 
 func postConfigAPI(w http.ResponseWriter, r *http.Request) {
@@ -807,6 +807,11 @@ func postConfigAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := b["gemini_modelo"]; ok && v != "" {
 		setConfig("gemini_modelo", strings.TrimSpace(v))
+	}
+	if v, ok := b["antigo_dias"]; ok {
+		if n := atoi(strings.TrimSpace(v)); n >= 3 && n <= 365 {
+			setConfig("antigo_dias", strconv.Itoa(n))
+		}
 	}
 	if v, ok := b["lembrete_min"]; ok {
 		if n := atoi(strings.TrimSpace(v)); n >= 0 && n <= 1440 {
