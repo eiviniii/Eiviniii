@@ -26,7 +26,7 @@ const fmtMin = (m) => {
 const fmtData = (s) => s ? new Date(s.replace(' ', 'T')).toLocaleDateString('pt-BR') : '';
 const fmtTam = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.round((b || 0) / 1e3) + ' KB';
 const cor = (p) => p >= 80 ? 'var(--ok)' : p >= 60 ? 'var(--alerta)' : 'var(--erro)';
-const tipoIcone = (t) => ({ 'Apresentação': '📊', 'Exercícios': '📝', 'Mapa mental': '🧠' }[t] || '📄');
+const tipoIcone = (t) => ({ 'Apresentação': '📊', 'Exercícios': '📝', 'Mapa mental': '🧠', 'Resumo': '📋', 'Lei seca': '⚖️', 'Apostila/Livro': '📚', 'Provas anteriores': '🗂️', 'Anotação': '🗒️' }[t] || '📄');
 
 function abrirModal(html) { $('#modal-corpo').innerHTML = html; $('#modal').hidden = false; }
 function fecharModal() { $('#modal').hidden = true; $('#modal-corpo').innerHTML = ''; }
@@ -59,11 +59,11 @@ async function navegar() {
   try { await (rotas[rota] || rotas.painel)(...resto.map(decodeURIComponent)); }
   catch (e) { app.innerHTML = `<div class="aviso">Erro: ${esc(e.message)}</div>`; }
 }
-window.addEventListener('hashchange', navegar);
+window.addEventListener('hashchange', () => { navegar(); if (typeof atualizarContadores === 'function') atualizarContadores(); });
 
 // ---------------- Painel ----------------
 rotas.painel = async () => {
-  const p = await api('painel');
+  const [p, h, cr] = await Promise.all([api('painel'), api('hoje'), api('sessoes/resumo')]);
   const a = p.atual || {};
   const resolvidas = a.questoes ?? ((a.acertos ?? 0) + (a.erros ?? 0) || null);
   const taxa = a.acertos != null && resolvidas ? Math.round((a.acertos / resolvidas) * 100) : null;
@@ -74,6 +74,7 @@ rotas.painel = async () => {
   <h1>Painel de estudos</h1>
   ${!p.atual ? `<div class="aviso">Ainda não há dados da plataforma. Entre no Prodez Concursos com a extensão instalada e clique em <b>Capturar painel</b>. Veja <a href="#/config">Configurações → Como usar</a>.</div>` :
     `<p class="dica">Última leitura da plataforma: ${esc(a.capturado_em)}</p>`}
+  ${cardHoje(h)}
   <div class="grade">
     <div class="card kpi"><div class="rot">⏱️ Estudo hoje</div><div class="val">${fmtMin(a.tempo_hoje_min)}</div></div>
     <div class="card kpi"><div class="rot">⌛ Tempo total</div><div class="val">${fmtMin(a.tempo_total_min)}</div></div>
@@ -99,8 +100,41 @@ rotas.painel = async () => {
   </div>
   <div class="card"><h2>Tempo de estudo por dia (últimos ${hist.length || 0} dias com leitura)</h2>
     ${hist.length ? `<div class="sparks">${hist.map((h) => `<div title="${fmtData(h.data)}: ${fmtMin(h.tempo_hoje_min)}" style="height:${((h.tempo_hoje_min || 0) / maxMin) * 100}%"></div>`).join('')}</div>` : '<div class="vazio">O gráfico aparece conforme você captura o painel em dias diferentes.</div>'}
-  </div>`;
+  </div>
+  ${cardCronometro(cr)}`;
 };
+
+function cardHoje(h) {
+  const dias = (d) => Math.round((new Date(d + 'T00:00') - new Date(new Date().toLocaleDateString('sv') + 'T00:00')) / 864e5);
+  const meta = h.meta ? Math.min(100, Math.round((h.minutos / h.meta) * 100)) : null;
+  return `<div class="card"><h2>📌 Para hoje</h2>
+  <div class="hoje-grade">
+    <a href="#/revisoes" class="${h.revisoes ? 'alerta' : ''}"><div class="n">${h.revisoes}</div><div class="dica">🔁 aulas para revisar</div></a>
+    <a href="#/flashcards" class="${h.flashcards ? 'alerta' : ''}"><div class="n">${h.flashcards}</div><div class="dica">🃏 flashcards do dia</div></a>
+    <a href="#/questoes/__todas/erradas"><div class="n">${h.questoes_erradas}</div><div class="dica">✍️ questões para refazer</div></a>
+    <a href="javascript:void 0" onclick="$('#crMat').focus()"><div class="n">${fmtMin(h.minutos)}</div><div class="dica">🍅 no cronômetro${meta != null ? ` · ${meta}% da meta` : ''}</div>
+      ${meta != null ? `<div class="progresso"><div style="width:${meta}%"></div></div>` : ''}</a>
+  </div>
+  ${h.proximas_aulas.length || h.eventos.length ? `<div class="duas" style="margin-top:14px">
+    <div>${h.proximas_aulas.length ? `<h3>▶ Próximas aulas do cronograma</h3><table class="tabela">${h.proximas_aulas.map((a) => `<tr><td><b>${esc(a.materia)}</b><div>${esc(a.titulo)}</div></td><td class="dica">S${a.semana} · ${esc(a.dia)}</td>
+      <td><a class="btn peq" href="#/cursos/${a.curso_id}">Abrir</a></td></tr>`).join('')}</table>` : ''}</div>
+    <div>${h.eventos.length ? `<h3>📜 Próximas datas do edital</h3><table class="tabela">${h.eventos.map((e) => `<tr><td>${esc(e.evento)}<div class="dica">${esc(e.concurso)}</div></td>
+      <td class="dica">${fmtData(e.data)}</td><td class="contagem">${dias(e.data) === 0 ? 'hoje' : dias(e.data) + ' dias'}</td></tr>`).join('')}</table>` : ''}</div>
+  </div>` : ''}</div>`;
+}
+
+function cardCronometro(cr) {
+  if (!cr.dias.length) return `<div class="card"><h2>🍅 Cronômetro de estudo</h2><div class="vazio">Use o cronômetro na barra lateral (escolha a matéria e clique em <b>Começar</b>). Seu tempo por dia e por matéria aparece aqui.</div></div>`;
+  const mapa = Object.fromEntries(cr.dias.map((d) => [d.data, d.minutos]));
+  const ult = [...Array(30)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - 29 + i); const k = d.toLocaleDateString('sv'); return [k, mapa[k] || 0]; });
+  const max = Math.max(1, cr.meta || 0, ...ult.map((x) => x[1]));
+  const maxMat = Math.max(1, ...cr.materias.map((m) => m.minutos));
+  return `<div class="duas"><div class="card"><h2>🍅 Cronômetro — últimos 30 dias</h2>
+    <div class="sparks">${ult.map(([d, m]) => `<div title="${fmtData(d)}: ${fmtMin(m)}" style="height:${(m / max) * 100}%;${cr.meta && m >= cr.meta ? 'background:var(--ok)' : ''}"></div>`).join('')}</div>
+    <p class="dica">Esta semana: <b>${fmtMin(cr.semana)}</b>${cr.meta ? ` · meta diária ${fmtMin(cr.meta)} (barras verdes = meta batida)` : ' · defina uma meta diária em Configurações'}</p></div>
+  <div class="card"><h2>Tempo por matéria (30 dias)</h2>${cr.materias.map((m) => `<div class="barra"><span title="${esc(m.materia)}">${esc(m.materia)}</span>
+    <div class="trilho"><div class="enc" style="width:${(m.minutos / maxMat) * 100}%;background:var(--pri)"></div></div><span class="num">${fmtMin(m.minutos)}</span></div>`).join('')}</div></div>`;
+}
 
 // ---------------- Cursos ----------------
 rotas.cursos = async (id) => {
@@ -167,7 +201,8 @@ function listaArquivos(arqs, mostrarMateria = false) {
   ${arqs.map((f) => `<tr><td><a href="javascript:void 0" onclick="abrirArquivo(${js(f.caminho)},${js(f.nome)})">${tipoIcone(f.tipo)} ${esc(f.nome)}</a></td>
     ${mostrarMateria ? `<td>${esc(f.materia)}</td>` : ''}<td><span class="tag t-${esc((f.tipo || "").split(" ")[0])}">${esc(f.tipo)}</span></td>
     <td class="dica">${f.semana ? 'S' + f.semana + ' ' : ''}${esc(f.aula || '')}</td><td class="dica">${fmtData(f.criado_em)}</td>
-    <td><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a></td></tr>`).join('')}</table>`;
+    <td style="white-space:nowrap"><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a>
+    <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button></td></tr>`).join('')}</table>`;
 }
 
 async function marcar(id, estudada, cursoId) {
@@ -189,6 +224,8 @@ rotas.materias = async (nome) => {
   if (nome) {
     const [arqs, vids] = await Promise.all([api('arquivos?materia=' + enc(nome)), api('videos?materia=' + enc(nome))]);
     const tipos = ['Apresentação', 'Exercícios', 'Mapa mental'];
+    const meus = arqs.filter((f) => f.origem === 'meu');
+    arqs.splice(0, arqs.length, ...arqs.filter((f) => f.origem !== 'meu'));
     const outros = arqs.filter((f) => !tipos.includes(f.tipo));
     app.innerHTML = `<p><a href="#/materias">← Matérias</a></p><h1>${esc(nome)}</h1>
     <div class="card"><h2>📚 Juntar a matéria inteira</h2>
@@ -199,17 +236,19 @@ rotas.materias = async (nome) => {
         <a class="btn" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Mapa mental')}">🧠 PDF dos mapas mentais</a>
         <a class="btn" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Exercícios')}">📝 PDF dos exercícios</a>
       </p></div>
-    <p class="linha"><a class="btn" href="#/questoes/${enc(nome)}">✍️ Resolver questões desta matéria</a> <a class="btn" href="#/busca">🔎 Pesquisar no conteúdo</a> <a class="btn" href="#/ia">🤖 Perguntar à IA</a></p>
+    <p class="linha"><a class="btn" href="#/questoes/${enc(nome)}">✍️ Resolver questões desta matéria</a> <a class="btn" href="#/flashcards/estudar/${enc(nome)}">🃏 Flashcards</a>
+      <a class="btn" href="#/notas/materia/${enc(nome)}">🗒️ Anotações</a> <a class="btn" href="#/busca">🔎 Pesquisar no conteúdo</a> <a class="btn" href="#/ia">🤖 Perguntar à IA</a></p>
     ${tipos.map((t) => { const l = arqs.filter((f) => f.tipo === t); return l.length ? `<div class="card"><h2>${tipoIcone(t)} ${t} (${l.length})</h2>${listaArquivos(l)}</div>` : ''; }).join('')}
     ${outros.length ? `<div class="card"><h2>📄 Outros (${outros.length})</h2>${listaArquivos(outros)}</div>` : ''}
+    ${meus.length ? `<div class="card"><h2>📂 Meus materiais (${meus.length})</h2>${listaArquivos(meus)}<p><a class="btn peq" href="#/meus">Enviar mais</a></p></div>` : ''}
     ${vids.length ? `<div class="card"><h2>🎬 Vídeos (${vids.length})</h2>${vids.map((v) => `<p><button class="btn" onclick="tocarVideo(${js(v.caminho)},${js(v.titulo)})">▶ ${esc(v.titulo)}</button> <span class="dica">${fmtData(v.criado_em)} · ${fmtTam(v.tamanho)}</span></p>`).join('')}</div>` : ''}
-    ${!arqs.length && !vids.length ? '<div class="vazio">Nada salvo para esta matéria ainda.</div>' : ''}`;
+    ${!arqs.length && !meus.length && !vids.length ? '<div class="vazio">Nada salvo para esta matéria ainda. Você pode <a href="#/meus">enviar seus próprios materiais</a>.</div>' : ''}`;
     return;
   }
   const mats = await api('materias');
   app.innerHTML = `<h1>Matérias</h1>
   ${mats.length ? `<div class="lista-mat">${mats.map((m) => `<div class="card" onclick="location.hash='#/materias/${enc(m.materia)}'">
-    <h2>📁 ${esc(m.materia)}</h2><div class="dica">${m.arquivos} arquivos · ${m.videos} vídeos</div>
+    <h2>📁 ${esc(m.materia)}</h2><div class="dica">${m.arquivos} arquivos${m.meus ? ` (${m.meus} seus)` : ''} · ${m.videos} vídeos${m.notas ? ` · ${m.notas} anotações` : ''}${m.flashcards ? ` · ${m.flashcards} flashcards` : ''}</div>
     ${m.aulas ? `<div class="progresso"><div style="width:${(m.estudadas / m.aulas) * 100}%"></div></div><div class="dica">${m.estudadas}/${m.aulas} aulas estudadas</div>` : ''}
   </div>`).join('')}</div>` : '<div class="vazio">Nenhuma matéria ainda.</div>'}`;
 };
@@ -220,11 +259,11 @@ rotas.busca = async (termo = '') => {
   <form class="linha" onsubmit="event.preventDefault(); location.hash='#/busca/'+encodeURIComponent($('#q').value)">
     <input type="search" id="q" value="${esc(termo)}" placeholder="Ex.: princípios da administração pública, crase, regra de três…" autofocus>
     <button class="btn pri">Pesquisar</button></form>
-  <p class="dica">Procura dentro do texto de todas as apresentações, exercícios e mapas mentais em PDF, nos nomes das aulas e nas suas anotações. Para ver o que estudou num dia, use o <a href="#/diario">Diário</a>.</p>
+  <p class="dica">Procura dentro do texto de todas as apresentações, exercícios e mapas mentais em PDF, nos seus materiais (inclusive Word e PowerPoint), nos nomes das aulas, nas suas anotações e flashcards. Para ver o que estudou num dia, use o <a href="#/diario">Diário</a>.</p>
   <div id="res"></div>`;
   if (!termo) return;
   const r = await api('busca?q=' + enc(termo));
-  const total = r.arquivos.length + r.aulas.length + r.anotacoes.length;
+  const total = r.arquivos.length + r.aulas.length + r.anotacoes.length + (r.flashcards || []).length;
   $('#res').innerHTML = !total ? '<div class="vazio">Nada encontrado.</div>' : `
   ${r.arquivos.length ? `<div class="card"><h2>No conteúdo dos materiais (${r.arquivos.length})</h2>${r.arquivos.map((f) => `
     <div class="resultado"><a href="javascript:void 0" onclick="abrirArquivo(${js(f.caminho)},${js(f.nome)})"><b>${tipoIcone(f.tipo)} ${esc(f.nome)}</b></a>
@@ -233,7 +272,9 @@ rotas.busca = async (termo = '') => {
     <div class="trecho">${esc(f.trecho).replace(/&lt;mark&gt;/g, '<mark>').replace(/&lt;\/mark&gt;/g, '</mark>')}</div></div>`).join('')}</div>` : ''}
   ${r.aulas.length ? `<div class="card"><h2>Aulas (${r.aulas.length})</h2><table class="tabela">${r.aulas.map((a) => `<tr>
     <td>${a.estudada_em ? '✅' : '⬜'}</td><td><a href="#/cursos/${a.curso_id}">${esc(a.titulo)}</a></td><td>${esc(a.materia)}</td><td class="dica">${esc(a.curso)} · S${a.semana} ${esc(a.dia)}</td></tr>`).join('')}</table></div>` : ''}
-  ${r.anotacoes.length ? `<div class="card"><h2>Anotações (${r.anotacoes.length})</h2>${r.anotacoes.map((n) => `<div class="resultado">${esc(n.texto)}<div class="dica">${esc(n.aula || '')} · ${fmtData(n.criado_em)}</div></div>`).join('')}</div>` : ''}`;
+  ${r.anotacoes.length ? `<div class="card"><h2>Anotações (${r.anotacoes.length})</h2>${r.anotacoes.map((n) => `<div class="resultado"><a href="#/notas/${n.id}"><b>🗒️ ${esc(n.titulo || n.aula || 'Anotação')}</b></a>
+    <span class="tag">${esc(n.materia || 'Sem matéria')}</span><span class="dica">${fmtData(n.criado_em)}</span><div class="trecho">${esc(n.texto.slice(0, 300))}</div></div>`).join('')}</div>` : ''}
+  ${(r.flashcards || []).length ? `<div class="card"><h2>Flashcards (${r.flashcards.length})</h2><table class="tabela">${r.flashcards.map((c) => `<tr><td>${esc(c.frente)}</td><td>${esc(c.verso)}</td><td><span class="tag">${esc(c.materia)}</span></td></tr>`).join('')}</table></div>` : ''}`;
 };
 
 // ---------------- Diário ----------------
@@ -266,7 +307,9 @@ rotas.diario = async (data) => {
     <h3>Aulas estudadas (${dia.aulas.length})</h3>${dia.aulas.length ? `<table class="tabela">${dia.aulas.map((a) => `<tr><td><b>${esc(a.materia)}</b></td><td>${esc(a.titulo)}</td><td class="dica">${esc(a.professor || '')}</td></tr>`).join('')}</table>` : '<p class="dica">Nenhuma.</p>'}
     <h3>Materiais baixados (${dia.arquivos.length})</h3>${listaArquivos(dia.arquivos, true) || '<p class="dica">Nenhum.</p>'}
     <h3>Vídeos gravados (${dia.videos.length})</h3>${dia.videos.map((v) => `<p><button class="btn peq" onclick="tocarVideo(${js(v.caminho)},${js(v.titulo)})">▶</button> ${esc(v.titulo)}</p>`).join('') || '<p class="dica">Nenhum.</p>'}
-    ${dia.anotacoes.length ? `<h3>Anotações</h3>${dia.anotacoes.map((n) => `<p>📝 ${esc(n.texto)} <span class="dica">${esc(n.aula || '')}</span></p>`).join('')}` : ''}
+    ${dia.sessoes?.length ? `<h3>🍅 Cronômetro (${fmtMin(dia.sessoes.reduce((s, x) => s + x.minutos, 0))})</h3><table class="tabela">${dia.sessoes.map((x) => `<tr><td>${esc(x.materia)}</td><td>${fmtMin(x.minutos)}</td><td class="dica">${x.sessoes} bloco(s)</td></tr>`).join('')}</table>` : ''}
+    ${dia.revisoes?.length ? `<h3>🔁 Revisões feitas (${dia.revisoes.length})</h3>${dia.revisoes.map((x) => `<p>${esc(x.materia)} — ${esc(x.titulo)} <span class="tag">${x.etapa} dia(s)</span></p>`).join('')}` : ''}
+    ${dia.anotacoes.length ? `<h3>Anotações</h3>${dia.anotacoes.map((n) => `<p>📝 <a href="#/notas/${n.id}">${esc(n.titulo || n.texto.slice(0, 80))}</a> <span class="dica">${esc(n.aula || '')}</span></p>`).join('')}` : ''}
   </div></div>`;
 };
 
@@ -344,6 +387,13 @@ rotas.config = async () => {
     <select id="modelo">${['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash'].map((m) => `<option ${m === cfg.gemini_modelo ? 'selected' : ''}>${m}</option>`).join('')}</select>
     <button class="btn pri" onclick="salvarCfg()">Salvar</button></div>
     <p class="dica" id="cfgMsg">${cfg.gemini_configurado ? '✔ Chave configurada.' : 'Nenhuma chave ainda.'}</p></div>
+  <div class="duas"><div class="card"><h2>🎯 Meta diária de estudo</h2>
+    <p class="dica">Minutos por dia no cronômetro. Aparece no painel e na barra lateral.</p>
+    <div class="linha"><input type="text" id="meta" inputmode="numeric" placeholder="ex.: 180" value="${cfg.meta_minutos || ''}" style="max-width:140px">
+    <button class="btn pri" onclick="salvarMeta()">Salvar</button><span class="dica" id="metaMsg"></span></div></div>
+  <div class="card"><h2>💾 Cópia de segurança</h2>
+    <p class="dica">Baixa um .zip com o banco e todos os materiais. Guarde no computador ou na nuvem: se o pendrive estragar, é só descompactar a pasta <code>dados</code> num pendrive novo.</p>
+    <p class="linha"><a class="btn pri" href="/api/backup">⬇️ Backup (sem vídeos)</a><a class="btn" href="/api/backup?videos=1">⬇️ Backup completo (com vídeos)</a></p></div></div>
   <div class="card"><h2>📖 Como usar</h2><ol>
     <li>Coloque o pendrive e dê dois cliques em <b>INICIAR-ESTUDOS.bat</b> (Windows). Esta página abre sozinha.</li>
     <li>Instale a extensão uma vez em cada navegador (Chrome e Opera): veja <b>LEIA-ME.txt</b> no pendrive.</li>
@@ -352,8 +402,14 @@ rotas.config = async () => {
     <li>Em cada <b>videoaula</b> → <b>Baixar materiais</b> (apresentação, exercícios e mapa mental vão para a pasta da matéria).</li>
     <li>Para ter o vídeo offline → <b>Gravar vídeo</b> e deixe a aula tocando; clique em <b>Parar</b> no fim.</li>
     <li>Se a extensão não reconhecer algum número da tela, use <b>Ensinar campo</b> nela e clique no número certo na página — ela aprende.</li>
+    <li>Materiais de fora do Prodez (PDF, Word, PowerPoint, fotos) vão em <a href="#/meus">Meus materiais</a>; suas anotações em <a href="#/notas">Anotações</a>.</li>
+    <li>Marque as aulas como estudadas: elas voltam em <a href="#/revisoes">Revisões</a> depois de 1, 7 e 30 dias. Use os <a href="#/flashcards">Flashcards</a> todo dia.</li>
   </ol><p class="dica">Pasta de dados: <code>${esc(st.dados)}</code></p></div>`;
 };
+async function salvarMeta() {
+  await api('config', { json: { meta_minutos: $('#meta').value } });
+  $('#metaMsg').textContent = '✔ Salvo!'; atualizarHojeCrono();
+}
 async function salvarCfg() {
   await api('config', { json: { gemini_chave: $('#chave').value, gemini_modelo: $('#modelo').value } });
   $('#cfgMsg').textContent = '✔ Salvo!';
@@ -474,7 +530,8 @@ async function responder(v) {
   $('#retorno').innerHTML = `<p style="margin-top:12px"><b>${r.correta === 1 ? '✅ Acertou!' : r.correta === 0 ? `❌ Errou. Gabarito: ${esc(r.gabarito)}` : '⚠️ Esta questão está sem gabarito no PDF.'}</b></p>
     ${r.comentario ? `<p class="dica" style="white-space:pre-wrap">${esc(r.comentario)}</p>` : ''}
     <p class="linha"><button class="btn pri" onclick="quiz.i++; mostrarQuestao()">Próxima →</button>
-    <button class="btn" onclick='explicarQuestao(${esc(JSON.stringify(pergunta))})'>🤖 Explicar com IA</button></p><div id="explica"></div>`;
+    <button class="btn" onclick='explicarQuestao(${esc(JSON.stringify(pergunta))})'>🤖 Explicar com IA</button>
+    <button class="btn" id="btnCard" onclick="questaoParaCard()" title="Guarda esta questão nos flashcards para revisar">🃏 Virar flashcard</button></p><div id="explica"></div>`;
 }
 
 async function explicarQuestao(pergunta) {
@@ -584,6 +641,505 @@ async function reanalisar(id, b) {
   try { await api(`editais/${id}/analisar`, { method: 'POST' }); navegar(); } catch (e) { b.textContent = '⚠️ ' + e.message; }
 }
 async function apagarEdital(id) { if (confirm('Apagar este edital?')) { await api('editais/' + id, { method: 'DELETE' }); location.hash = '#/edital'; } }
+
+// ================= Extras: matérias para os campos, contadores no menu =================
+const TIPOS_MEUS = ['Apresentação', 'Exercícios', 'Mapa mental', 'Resumo', 'Lei seca', 'Apostila/Livro', 'Provas anteriores', 'Anotação', 'Outros'];
+let _materias = [];
+async function carregarMaterias() {
+  try { _materias = (await api('materias')).map((m) => m.materia).filter(Boolean); } catch { _materias = []; }
+  $('#dlMaterias').innerHTML = _materias.map((m) => `<option value="${esc(m)}">`).join('');
+  return _materias;
+}
+async function atualizarContadores() {
+  try {
+    const h = await api('hoje');
+    const por = (r, n) => { const a = $(`nav a[data-r="${r}"]`); if (!a) return; a.querySelector('.cont')?.remove(); if (n) a.insertAdjacentHTML('beforeend', `<span class="cont">${n}</span>`); };
+    por('revisoes', h.revisoes); por('flashcards', h.flashcards);
+  } catch { /* servidor desligado */ }
+}
+
+// ================= Meus materiais (arquivos de fora do Prodez) =================
+let filtroMeus = { materia: '', tipo: '', q: '' }, ultimoEnvio = { materia: '', tipo: 'Apresentação', tags: '' };
+rotas.meus = async () => {
+  const [arqs] = await Promise.all([api('arquivos?origem=meu'), carregarMaterias()]);
+  const mats = [...new Set(arqs.map((f) => f.materia))].sort();
+  app.innerHTML = `<h1>📂 Meus materiais</h1>
+  <p class="dica">Suba aqui o que você tem de fora do Prodez: PDFs, resumos, apostilas, leis, provas antigas, Word, PowerPoint, fotos do caderno…
+  Tudo vai para <code>dados/materias/&lt;matéria&gt;/Meus materiais</code> no pendrive, entra na <a href="#/busca">pesquisa</a>,
+  pode ser usado pelo <a href="#/ia">Professor IA</a> e, se for lista de exercícios, vira questões.</p>
+  <div class="card"><h2>⬆️ Enviar arquivos</h2>
+    <div class="linha">
+      <input type="text" id="upMateria" list="dlMaterias" placeholder="Matéria (escolha ou digite uma nova)" value="${esc(ultimoEnvio.materia)}">
+      <select id="upTipo">${TIPOS_MEUS.map((t) => `<option ${t === ultimoEnvio.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <input type="text" id="upTags" placeholder="Etiquetas (opcional): ex. revisão, lei 8112" value="${esc(ultimoEnvio.tags)}">
+    </div>
+    <div class="soltar" id="soltar" style="margin-top:10px">📥 Arraste os arquivos para cá ou <b>clique para escolher</b><br><span class="dica">Vários de uma vez · PDF, Word, PowerPoint, Excel, imagens, TXT…</span></div>
+    <input type="file" id="upArquivos" multiple hidden>
+    <div class="envios" id="envios"></div>
+  </div>
+  <div class="card"><div class="linha" style="justify-content:space-between"><h2>Meus arquivos (${arqs.length})</h2></div>
+    <div class="linha">
+      <input type="search" id="fQ" placeholder="Filtrar por nome ou etiqueta" value="${esc(filtroMeus.q)}">
+      <select id="fMat"><option value="">Todas as matérias</option>${mats.map((m) => `<option ${m === filtroMeus.materia ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <select id="fTipo"><option value="">Todos os tipos</option>${TIPOS_MEUS.map((t) => `<option ${t === filtroMeus.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    </div><div id="listaMeus" style="margin-top:10px"></div></div>`;
+  const desenhar = () => {
+    const q = filtroMeus.q.toLowerCase();
+    const l = arqs.filter((f) => (!filtroMeus.materia || f.materia === filtroMeus.materia) && (!filtroMeus.tipo || f.tipo === filtroMeus.tipo)
+      && (!q || (f.nome + ' ' + (f.tags || '')).toLowerCase().includes(q)));
+    $('#listaMeus').innerHTML = l.length ? `<table class="tabela"><tr><th>Arquivo</th><th>Matéria</th><th>Tipo</th><th>Enviado</th><th></th></tr>
+      ${l.map((f) => `<tr><td><a href="javascript:void 0" onclick="abrirArquivo(${js(f.caminho)},${js(f.nome)})">${tipoIcone(f.tipo)} ${esc(f.nome)}</a>
+        ${(f.tags || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}<div class="dica">${fmtTam(f.tamanho)}</div></td>
+        <td>${esc(f.materia)}</td><td><span class="tag t-${esc((f.tipo || '').split(' ')[0])}">${esc(f.tipo)}</span></td><td class="dica">${fmtData(f.criado_em)}</td>
+        <td style="white-space:nowrap"><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a>
+        <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button>
+        <button class="btn peq" title="Editar" onclick='editarArquivo(${esc(JSON.stringify({ id: f.id, nome: f.nome, materia: f.materia, tipo: f.tipo, tags: f.tags || '' }))})'>✏️</button>
+        <button class="btn peq perigo" title="Apagar" onclick="apagarArquivo(${f.id})">🗑️</button></td></tr>`).join('')}</table>`
+      : `<div class="vazio">${arqs.length ? 'Nada com esse filtro.' : 'Nenhum material seu ainda. Arraste seus arquivos aí em cima.'}</div>`;
+  };
+  desenhar();
+  $('#fQ').oninput = (e) => { filtroMeus.q = e.target.value; desenhar(); };
+  $('#fMat').onchange = (e) => { filtroMeus.materia = e.target.value; desenhar(); };
+  $('#fTipo').onchange = (e) => { filtroMeus.tipo = e.target.value; desenhar(); };
+  const zona = $('#soltar'), inp = $('#upArquivos');
+  zona.onclick = () => inp.click();
+  inp.onchange = () => enviarMeus([...inp.files]);
+  zona.ondragover = (e) => { e.preventDefault(); zona.classList.add('sobre'); };
+  zona.ondragleave = () => zona.classList.remove('sobre');
+  zona.ondrop = (e) => { e.preventDefault(); zona.classList.remove('sobre'); enviarMeus([...e.dataTransfer.files]); };
+};
+
+async function enviarMeus(arquivos) {
+  if (!arquivos.length) return;
+  const materia = $('#upMateria').value.trim();
+  if (!materia) { alert('Escolha ou digite a matéria primeiro.'); $('#upMateria').focus(); return; }
+  const tipo = $('#upTipo').value, tags = $('#upTags').value;
+  ultimoEnvio = { materia, tipo, tags };
+  const box = $('#envios');
+  box.innerHTML = arquivos.map((f, i) => `<div id="env${i}">⏳ ${esc(f.name)}</div>`).join('');
+  let ok = 0;
+  for (let i = 0; i < arquivos.length; i++) {
+    const fd = new FormData();
+    fd.append('arquivo', arquivos[i]); fd.append('materia', materia); fd.append('tipo', tipo); fd.append('tags', tags); fd.append('origem', 'meu');
+    const el = $('#env' + i);
+    try {
+      const r = await api('arquivos', { method: 'POST', body: fd });
+      ok++;
+      el.textContent = r.duplicado ? `↩️ ${arquivos[i].name} — já estava no pendrive` : `✅ ${arquivos[i].name}${r.questoes ? ` — ${r.questoes} questões` : ''}`;
+    } catch (e) { el.textContent = `⚠️ ${arquivos[i].name} — ${e.message}`; }
+  }
+  box.insertAdjacentHTML('beforeend', `<p class="dica">${ok} de ${arquivos.length} enviados. Os PDFs são lidos em segundo plano para a pesquisa.</p>`);
+  lerPDFsPendentes();
+  setTimeout(() => { if (location.hash.startsWith('#/meus')) rotas.meus().then(() => { $('#envios').innerHTML = box.innerHTML; }); }, 600);
+}
+
+function editarArquivo(f) {
+  abrirModal(`<h2>✏️ Editar material</h2>
+  <p><label>Nome<input type="text" id="edNome" value="${esc(f.nome)}"></label></p>
+  <p><label>Matéria<input type="text" id="edMat" list="dlMaterias" value="${esc(f.materia)}"></label></p>
+  <p><label>Tipo<select id="edTipo">${[...new Set([...TIPOS_MEUS, f.tipo])].map((t) => `<option ${t === f.tipo ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label></p>
+  <p><label>Etiquetas (separe por vírgula)<input type="text" id="edTags" value="${esc(f.tags)}"></label></p>
+  <p class="linha"><button class="btn pri" onclick="salvarArquivo(${f.id})">Salvar</button><button class="btn" onclick="fecharModal()">Cancelar</button></p>`);
+}
+async function salvarArquivo(id) {
+  const r = await api('arquivos/' + id, { json: { nome: $('#edNome').value, materia: $('#edMat').value, tipo: $('#edTipo').value, tags: $('#edTags').value } });
+  fecharModal(); if (r.questoes) alert(`${r.questoes} questões criadas a partir deste arquivo.`); navegar();
+}
+async function apagarArquivo(id) {
+  if (!confirm('Apagar este arquivo do pendrive? (as questões dele também saem)')) return;
+  await api('arquivos/' + id, { method: 'DELETE' }); navegar();
+}
+async function gerarCardsArquivo(id, botao) {
+  const n = prompt('Quantos flashcards a IA deve criar a partir deste arquivo?', '15');
+  if (!n) return;
+  botao.disabled = true; const antes = botao.textContent; botao.textContent = '⏳';
+  try { const r = await api('flashcards/gerar', { json: { arquivo_id: id, quantidade: +n } }); botao.textContent = `✔ ${r.criados}`; atualizarContadores(); }
+  catch (e) { botao.textContent = antes; botao.disabled = false; alert(e.message); }
+}
+
+// ================= Anotações =================
+let _notas = [], desenharListaNotas = () => {};
+let notaAtual = null, filtroNotas = { materia: '', q: '' }, salvarNotaTimer = null;
+rotas.notas = async (a, b) => {
+  if (a === 'materia') { filtroNotas.materia = b || ''; a = undefined; }
+  const [notas] = await Promise.all([api('notas'), carregarMaterias()]);
+  const mats = [...new Set([...notas.map((n) => n.materia).filter(Boolean)])].sort();
+  if (a === 'nova') notaAtual = { id: 0, titulo: '', materia: filtroNotas.materia, texto: '', fixada: 0 };
+  else if (a) notaAtual = notas.find((n) => n.id == a) || null;
+  else notaAtual = null;
+  app.innerHTML = `<div class="linha" style="justify-content:space-between"><h1>🗒️ Minhas anotações</h1>
+    <p class="linha"><a class="btn pri" href="#/notas/nova">＋ Nova anotação</a>
+    <a class="btn" id="btnExportar" href="#" title="Baixa um .md para mandar para o Claude/IA">⬇️ Exportar (.md)</a></p></div>
+  <div class="notas">
+    <div class="card"><input type="search" id="nQ" placeholder="Procurar nas anotações" value="${esc(filtroNotas.q)}">
+      <select id="nMat" style="margin:8px 0"><option value="">Todas as matérias</option>${mats.map((m) => `<option ${m === filtroNotas.materia ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+      <div class="lista-notas" id="listaNotas"></div></div>
+    <div id="editorNota"></div>
+  </div>`;
+  _notas = notas;
+  const desenhar = desenharListaNotas = () => {
+    const q = filtroNotas.q.toLowerCase();
+    const l = _notas.filter((n) => (!filtroNotas.materia || n.materia === filtroNotas.materia) && (!q || (n.titulo + ' ' + n.texto).toLowerCase().includes(q)));
+    $('#listaNotas').innerHTML = l.length ? l.map((n) => `<div class="nota-item ${notaAtual?.id === n.id ? 'sel' : ''}" onclick="location.hash='#/notas/${n.id}'">
+      <b>${n.fixada ? '📌 ' : ''}${esc(n.titulo || n.texto.split('\n')[0].slice(0, 60) || 'Sem título')}</b>
+      <div class="dica">${esc(n.materia || 'Sem matéria')} · ${fmtData(n.atualizado_em)}${n.aula ? ' · ' + esc(n.aula) : ''}</div></div>`).join('')
+      : '<div class="dica" style="padding:10px">Nenhuma anotação.</div>';
+    $('#btnExportar').href = '/api/notas/exportar' + (filtroNotas.materia ? '?materia=' + enc(filtroNotas.materia) : '');
+  };
+  desenhar();
+  $('#nQ').oninput = (e) => { filtroNotas.q = e.target.value; desenhar(); };
+  $('#nMat').onchange = (e) => { filtroNotas.materia = e.target.value; desenhar(); };
+  desenharEditorNota();
+};
+
+function desenharEditorNota() {
+  const box = $('#editorNota');
+  if (!notaAtual) {
+    box.innerHTML = `<div class="vazio">Escolha uma anotação ao lado ou crie uma <a href="#/notas/nova">nova</a>.<br><br>
+      Dica: escreva do seu jeito e depois use <b>🤖 Organizar</b> para a IA deixar bonito, ou <b>🃏 Flashcards</b> para virar cartões de revisão.</div>`;
+    return;
+  }
+  const n = notaAtual;
+  box.innerHTML = `<div class="card">
+    <div class="linha"><input type="text" id="nTitulo" placeholder="Título" value="${esc(n.titulo)}" style="font-weight:600">
+      <input type="text" id="nMateria" list="dlMaterias" placeholder="Matéria" value="${esc(n.materia || '')}" style="max-width:240px"></div>
+    ${n.aula ? `<p class="dica">Anotação da aula: ${esc(n.aula)}</p>` : ''}
+    <div class="linha" style="margin:10px 0">
+      <button class="btn pri peq" onclick="salvarNota(true)">💾 Salvar</button>
+      <button class="btn peq" id="btnPrev" onclick="alternarPreview()">👁️ Visualizar</button>
+      <button class="btn peq" onclick="notaAtual.fixada=notaAtual.fixada?0:1; salvarNota()">${n.fixada ? '📌 Desafixar' : '📌 Fixar no topo'}</button>
+      <span style="flex:1"></span>
+      <button class="btn peq" onclick="notaIA('organizar')" title="A IA reorganiza e corrige">🤖 Organizar</button>
+      <button class="btn peq" onclick="notaIA('resumir')">✂️ Resumir</button>
+      <button class="btn peq" onclick="notaIA('completar')">➕ Completar</button>
+      <button class="btn peq" onclick="notaIA('mnemonico')">💡 Macetes</button>
+      <button class="btn peq" onclick="gerarCardsNota()">🃏 Flashcards</button>
+      ${n.id ? `<button class="btn peq perigo" onclick="apagarNota(${n.id})">🗑️</button>` : ''}
+    </div>
+    <textarea id="nTexto" class="editor" placeholder="Escreva aqui… (aceita **negrito**, # títulos e - listas). Ctrl+S salva.">${esc(n.texto)}</textarea>
+    <div id="nPrev" class="preview" hidden></div>
+    <p class="dica" id="nStatus">${n.id ? 'Salvo automaticamente enquanto você escreve.' : 'Nova anotação — salva sozinha quando você começar a escrever.'}</p>
+    <div id="nIA"></div></div>`;
+  const agendar = () => { $('#nStatus').textContent = 'Editando…'; clearTimeout(salvarNotaTimer); salvarNotaTimer = setTimeout(() => salvarNota(true), 1500); };
+  ['#nTitulo', '#nMateria', '#nTexto'].forEach((s) => $(s).addEventListener('input', agendar));
+  $('#nTexto').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); salvarNota(true); }
+    if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+  });
+  if (!n.id) $('#nTitulo').focus();
+}
+function alternarPreview() {
+  const prev = $('#nPrev'), ta = $('#nTexto');
+  const mostrar = prev.hidden;
+  if (mostrar) prev.innerHTML = markdown(ta.value) || '<p class="dica">Vazio</p>';
+  prev.hidden = !mostrar; ta.hidden = mostrar;
+  $('#btnPrev').textContent = mostrar ? '✏️ Editar' : '👁️ Visualizar';
+}
+async function salvarNota(silencioso) {
+  clearTimeout(salvarNotaTimer);
+  if (!notaAtual || !$('#nTexto')) return;
+  const corpo = { id: notaAtual.id, titulo: $('#nTitulo').value, materia: $('#nMateria').value, texto: $('#nTexto').value, fixada: !!notaAtual.fixada };
+  if (!corpo.texto.trim() && !corpo.titulo.trim()) return;
+  try {
+    const r = await api('notas', { json: corpo });
+    const nova = !notaAtual.id;
+    Object.assign(notaAtual, corpo, { id: r.id, fixada: corpo.fixada ? 1 : 0 });
+    $('#nStatus').textContent = '✔ Salvo às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    if (nova) { history.replaceState(null, '', '#/notas/' + r.id); _notas.unshift(notaAtual); }
+    notaAtual.atualizado_em = new Date().toLocaleString('sv');
+    desenharListaNotas();
+    if (!silencioso) desenharEditorNota();
+  } catch (e) { $('#nStatus').textContent = '⚠️ ' + e.message; }
+}
+async function apagarNota(id) {
+  if (!confirm('Apagar esta anotação?')) return;
+  await api('notas/' + id, { method: 'DELETE' }); location.hash = '#/notas';
+}
+async function notaIA(acao) {
+  const texto = $('#nTexto').value;
+  const box = $('#nIA');
+  box.innerHTML = '<p class="dica">🤖 Pensando…</p>';
+  try {
+    const r = await api('notas/ia', { json: { texto, acao } });
+    window._notaIA = r.texto;
+    box.innerHTML = `<h3>Sugestão da IA</h3><div class="msg ia" style="max-width:100%">${markdown(r.texto)}</div>
+      <p class="linha" style="margin-top:8px"><button class="btn pri peq" onclick="usarNotaIA('trocar')">Substituir minha anotação</button>
+      <button class="btn peq" onclick="usarNotaIA('fim')">Adicionar no fim</button><button class="btn peq" onclick="$('#nIA').innerHTML=''">Descartar</button></p>`;
+  } catch (e) { box.innerHTML = `<div class="aviso">${esc(e.message)}</div>`; }
+}
+function usarNotaIA(modo) {
+  const ta = $('#nTexto');
+  ta.value = modo === 'trocar' ? window._notaIA : ta.value.trimEnd() + '\n\n---\n' + window._notaIA;
+  if (ta.hidden) alternarPreview();
+  $('#nIA').innerHTML = ''; salvarNota(true);
+}
+async function gerarCardsNota() {
+  await salvarNota(true);
+  if (!notaAtual?.id) return alert('Escreva a anotação primeiro.');
+  const n = prompt('Quantos flashcards criar a partir desta anotação?', '10');
+  if (!n) return;
+  $('#nIA').innerHTML = '<p class="dica">🃏 Criando flashcards…</p>';
+  try {
+    const r = await api('flashcards/gerar', { json: { nota_id: notaAtual.id, quantidade: +n, materia: $('#nMateria').value } });
+    $('#nIA').innerHTML = `<div class="aviso">✔ ${r.criados} flashcards criados em <b>${esc(r.materia)}</b>. <a href="#/flashcards">Estudar agora →</a></div>`;
+    atualizarContadores();
+  } catch (e) { $('#nIA').innerHTML = `<div class="aviso">${esc(e.message)}</div>`; }
+}
+
+// ================= Flashcards (repetição espaçada) =================
+let sessaoCards = null;
+rotas.flashcards = async (modo, materia) => {
+  if (modo === 'estudar') return estudarCards(materia);
+  if (modo === 'lista') return listaCards(materia);
+  carregarMaterias();
+  app.innerHTML = `<h1>🃏 Flashcards</h1>
+  <p class="dica">Revisão espaçada (como o Anki): cada cartão volta no dia certo — os que você erra voltam logo, os que você domina vão ficando mais espaçados.</p>
+  <div id="resumoCards"></div>
+  <div class="duas">
+    <div class="card"><h2>✍️ Criar cartão</h2>
+      <p><input type="text" id="cMat" list="dlMaterias" placeholder="Matéria"></p>
+      <p><textarea id="cFrente" rows="3" placeholder="Frente: pergunta, conceito ou lacuna"></textarea></p>
+      <p><textarea id="cVerso" rows="3" placeholder="Verso: resposta"></textarea></p>
+      <p class="linha"><button class="btn pri" onclick="criarCard()">Adicionar</button><span class="dica" id="cMsg"></span></p></div>
+    <div class="card"><h2>🤖 Gerar com IA</h2>
+      <p class="dica">Cole um texto (lei, resumo, trecho de aula). Também dá para gerar direto de um arquivo em <a href="#/meus">Meus materiais</a>/<a href="#/materias">Matérias</a> (botão 🃏) ou de uma <a href="#/notas">anotação</a>.</p>
+      <p><input type="text" id="gMat" list="dlMaterias" placeholder="Matéria"></p>
+      <p><textarea id="gTexto" rows="6" placeholder="Cole o conteúdo aqui"></textarea></p>
+      <p class="linha"><select id="gQtd" style="max-width:150px">${[5, 10, 15, 20, 30].map((n) => `<option ${n === 10 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <button class="btn pri" onclick="gerarCardsTexto(this)">Gerar flashcards</button><span class="dica" id="gMsg"></span></p></div>
+  </div>`;
+  await desenharResumoCards();
+};
+async function desenharResumoCards() {
+  const res = await api('flashcards/resumo');
+  const hoje = res.reduce((s, m) => s + (m.hoje || 0), 0), total = res.reduce((s, m) => s + m.total, 0);
+  const box = $('#resumoCards'); if (!box) return;
+  box.innerHTML = `<div class="card"><div class="linha" style="justify-content:space-between">
+    <div><b style="font-size:22px">${hoje}</b> cartões para revisar hoje <span class="dica">· ${total} no total</span></div>
+    ${hoje ? `<a class="btn pri" href="#/flashcards/estudar/__todas">▶ Revisar todos agora</a>` : ''}</div></div>
+  ${res.length ? `<div class="lista-mat" style="margin-bottom:16px">${res.map((m) => `<div class="card"><h2>${esc(m.materia)}</h2>
+    <div class="dica">${m.total} cartões · ${m.novos} novos · ${m.dominados} dominados</div>
+    <div class="progresso"><div style="width:${m.total ? (m.dominados / m.total) * 100 : 0}%"></div></div>
+    <p class="linha"><a class="btn peq ${m.hoje ? 'pri' : ''}" href="#/flashcards/estudar/${enc(m.materia)}">▶ Revisar (${m.hoje || 0})</a>
+    <a class="btn peq" href="#/flashcards/lista/${enc(m.materia)}">Ver cartões</a></p></div>`).join('')}</div>` : ''}`;
+}
+async function criarCard() {
+  try {
+    const r = await api('flashcards', { json: { materia: $('#cMat').value, frente: $('#cFrente').value, verso: $('#cVerso').value } });
+    $('#cMsg').textContent = r.duplicado ? 'Esse cartão já existe.' : '✔ Adicionado!';
+    $('#cFrente').value = ''; $('#cVerso').value = ''; $('#cFrente').focus(); atualizarContadores(); desenharResumoCards();
+  } catch (e) { $('#cMsg').textContent = '⚠️ ' + e.message; }
+}
+async function gerarCardsTexto(b) {
+  b.disabled = true; $('#gMsg').textContent = '🤖 Criando…';
+  try {
+    const r = await api('flashcards/gerar', { json: { texto: $('#gTexto').value, materia: $('#gMat').value, quantidade: +$('#gQtd').value } });
+    $('#gMsg').textContent = `✔ ${r.criados} cartões criados`; $('#gTexto').value = ''; atualizarContadores(); desenharResumoCards();
+  } catch (e) { $('#gMsg').textContent = '⚠️ ' + e.message; }
+  b.disabled = false;
+}
+async function listaCards(materia) {
+  const cards = await api('flashcards?materia=' + enc(materia));
+  app.innerHTML = `<p><a href="#/flashcards">← Flashcards</a></p><h1>${esc(materia)} <small class="dica">${cards.length} cartões</small></h1>
+  <div class="card">${cards.length ? `<table class="tabela"><tr><th>Frente</th><th>Verso</th><th>Próxima</th><th>✅/❌</th><th></th></tr>
+  ${cards.map((c) => `<tr><td style="white-space:pre-wrap">${esc(c.frente)}</td><td style="white-space:pre-wrap">${esc(c.verso)}</td>
+    <td class="dica">${fmtData(c.proxima)}</td><td class="dica">${c.acertos}/${c.erros}</td>
+    <td style="white-space:nowrap"><button class="btn peq" onclick='editarCard(${esc(JSON.stringify(c))})'>✏️</button>
+    <button class="btn peq perigo" onclick="apagarCard(${c.id})">🗑️</button></td></tr>`).join('')}</table>` : '<div class="vazio">Nenhum cartão.</div>'}</div>`;
+}
+function editarCard(c) {
+  abrirModal(`<h2>✏️ Editar cartão</h2><p><input type="text" id="eMat" list="dlMaterias" value="${esc(c.materia)}"></p>
+  <p><textarea id="eFrente" rows="3">${esc(c.frente)}</textarea></p><p><textarea id="eVerso" rows="4">${esc(c.verso)}</textarea></p>
+  <p class="linha"><button class="btn pri" onclick="salvarCard(${c.id})">Salvar</button><button class="btn" onclick="fecharModal()">Cancelar</button></p>`);
+}
+async function salvarCard(id) {
+  await api('flashcards', { json: { id, materia: $('#eMat').value, frente: $('#eFrente').value, verso: $('#eVerso').value } });
+  fecharModal(); navegar();
+}
+async function apagarCard(id) { if (confirm('Apagar este cartão?')) { await api('flashcards/' + id, { method: 'DELETE' }); navegar(); } }
+
+async function estudarCards(materia) {
+  const q = new URLSearchParams({ modo: 'hoje' });
+  if (materia !== '__todas') q.set('materia', materia);
+  const fila = await api('flashcards?' + q);
+  sessaoCards = { fila, materia, feitos: 0, acertos: 0, inicio: Date.now(), virado: false };
+  mostrarCard();
+}
+function mostrarCard() {
+  const s = sessaoCards;
+  const titulo = s.materia === '__todas' ? 'Todas as matérias' : s.materia;
+  if (!s.fila.length) {
+    const min = Math.round((Date.now() - s.inicio) / 60000);
+    if (s.feitos && min >= 1) api('sessoes', { json: { materia: s.materia === '__todas' ? 'Flashcards' : s.materia, minutos: min, tipo: 'flashcards' } }).catch(() => {});
+    app.innerHTML = `<p><a href="#/flashcards">← Flashcards</a></p><h1>${esc(titulo)}</h1>
+    <div class="card"><h2>${s.feitos ? '🎉 Revisão do dia concluída!' : 'Nada para revisar hoje aqui.'}</h2>
+    ${s.feitos ? `<p>${s.feitos} respostas · ${Math.round((s.acertos / s.feitos) * 100)}% lembradas de primeira${min ? ` · ${min} min` : ''}</p>` : ''}
+    <p><a class="btn pri" href="#/flashcards">Voltar</a></p></div>`;
+    atualizarContadores();
+    return;
+  }
+  const c = s.fila[0];
+  app.innerHTML = `<p><a href="#/flashcards">← Flashcards</a></p>
+  <div class="linha" style="justify-content:space-between"><h1>${esc(titulo)}</h1><span class="dica">Faltam ${s.fila.length} · feitos ${s.feitos}</span></div>
+  <div class="card carta"><div class="dica" style="font-size:12px">${esc(c.materia)}</div><div>${esc(c.frente)}</div>
+    <div class="verso" id="verso" hidden>${esc(c.verso)}</div></div>
+  <div id="acoesCarta"><button class="btn pri" style="width:100%;padding:14px" onclick="virarCard()">Mostrar resposta <span class="dica" style="color:#fff">(espaço)</span></button></div>`;
+  s.virado = false;
+}
+function virarCard() {
+  if (!sessaoCards || sessaoCards.virado) return;
+  sessaoCards.virado = true;
+  $('#verso').hidden = false;
+  $('#acoesCarta').innerHTML = `<div class="botoes-carta">
+    <button class="btn b0" onclick="avaliarCard(0)">❌ Errei<br><span class="dica">1</span></button>
+    <button class="btn" onclick="avaliarCard(1)">😓 Difícil<br><span class="dica">2</span></button>
+    <button class="btn" onclick="avaliarCard(2)">🙂 Bom<br><span class="dica">3</span></button>
+    <button class="btn b3" onclick="avaliarCard(3)">😎 Fácil<br><span class="dica">4</span></button></div>`;
+}
+async function avaliarCard(nota) {
+  const s = sessaoCards; if (!s || !s.virado) return;
+  const c = s.fila.shift();
+  s.virado = false;
+  if (!c.revisto) { s.feitos++; if (nota > 0) s.acertos++; }
+  if (nota === 0) { c.revisto = true; s.fila.push(c); } // errou: volta no fim da fila de hoje
+  api(`flashcards/${c.id}/revisar`, { json: { nota } }).catch(() => {});
+  mostrarCard();
+}
+document.addEventListener('keydown', (e) => {
+  if (!location.hash.startsWith('#/flashcards/estudar') || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); virarCard(); }
+  else if (['1', '2', '3', '4'].includes(e.key)) avaliarCard(+e.key - 1);
+});
+
+// Questão errada → flashcard
+async function questaoParaCard() {
+  const x = quiz.lista[quiz.i];
+  const alts = (x.alternativas || []).map((a) => `${a.letra}) ${a.texto}`).join('\n');
+  try {
+    await api('flashcards', { json: { materia: x.materia, frente: x.enunciado + (alts ? '\n\n' + alts : ''), verso: `Gabarito: ${x.gabarito || '?'}` + (x.comentario ? '\n\n' + x.comentario : ''), origem: 'questao:' + x.id } });
+    $('#btnCard').textContent = '✔ Virou flashcard'; $('#btnCard').disabled = true; atualizarContadores();
+  } catch (e) { alert(e.message); }
+}
+
+// ================= Revisões das aulas (1, 7 e 30 dias) =================
+rotas.revisoes = async () => {
+  const r = await api('revisoes');
+  const nomeEtapa = { 1: '1º dia', 7: '7 dias', 30: '30 dias' };
+  app.innerHTML = `<h1>🔁 Revisões</h1>
+  <p class="dica">Toda aula que você marca como <b>estudada</b> volta aqui para revisar depois de <b>1 dia, 7 dias e 30 dias</b> — é o que faz o conteúdo ficar na memória até a prova.
+  Revise rápido (mapa mental, resumo, flashcards ou questões) e clique em <b>Revisei</b>.</p>
+  <div class="card"><h2>Para revisar hoje (${r.vencidas.length})</h2>
+  ${r.vencidas.length ? `<table class="tabela"><tr><th>Aula</th><th>Matéria</th><th>Estudada</th><th>Revisão</th><th></th></tr>
+  ${r.vencidas.map((v) => `<tr><td>${esc(v.titulo)}</td><td>${esc(v.materia)}</td><td class="dica">${fmtData(v.estudada)}</td>
+    <td><span class="tag">${nomeEtapa[v.etapa]}</span></td>
+    <td style="white-space:nowrap"><a class="btn peq" href="#/materias/${enc(v.materia || '')}">📁 Materiais</a>
+    <a class="btn peq" href="#/questoes/${enc(v.materia || '')}/todas">✍️ Questões</a>
+    <button class="btn peq pri" onclick="revisei(${v.aula_id}, ${v.etapa}, this)">✅ Revisei</button></td></tr>`).join('')}</table>`
+    : '<div class="vazio">Nada para revisar hoje. 🎉</div>'}</div>
+  <div class="duas"><div class="card"><h2>Próximos 14 dias</h2>
+    ${r.proximas.length ? `<table class="tabela">${r.proximas.map((p) => `<tr><td>${new Date(p.data + 'T12:00').toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })}</td><td>${p.aulas} aula(s)</td></tr>`).join('')}</table>` : '<p class="dica">Nada agendado.</p>'}</div>
+  <div class="card"><h2>Últimas revisões feitas</h2>
+    ${r.feitas.length ? `<table class="tabela">${r.feitas.map((f) => `<tr><td>${esc(f.titulo)}<div class="dica">${esc(f.materia)}</div></td><td><span class="tag">${nomeEtapa[f.etapa]}</span></td><td class="dica">${fmtData(f.feita_em)}</td></tr>`).join('')}</table>` : '<p class="dica">Nenhuma ainda.</p>'}</div></div>`;
+};
+async function revisei(aula, etapa, b) {
+  b.disabled = true;
+  await api('revisoes', { json: { aula_id: aula, etapa } });
+  b.closest('tr').style.opacity = .4; b.textContent = '✔'; atualizarContadores();
+}
+
+// ================= Cronômetro (Pomodoro) na barra lateral =================
+const CRONO_KEY = 'estudos-cronometro';
+let crono = JSON.parse(localStorage.getItem(CRONO_KEY) || 'null') || { fase: 'parado', foco: 25, pausa: 5, materia: '', fim: 0, inicio: 0, restante: 0 };
+const salvarCrono = () => localStorage.setItem(CRONO_KEY, JSON.stringify(crono));
+const doisDig = (n) => String(n).padStart(2, '0');
+function bip() {
+  try {
+    const ctx = new AudioContext();
+    [0, 0.25, 0.5].forEach((t) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 880; g.gain.value = 0.15; o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.15); });
+  } catch { /* sem áudio */ }
+}
+function avisar(texto) {
+  bip();
+  if ('Notification' in window && Notification.permission === 'granted') new Notification('Estudos', { body: texto });
+}
+function desenharCrono() {
+  const el = $('#timer');
+  const restante = crono.fase === 'parado' ? crono.foco * 60000 : crono.pausado ? crono.restante : Math.max(0, crono.fim - Date.now());
+  const s = Math.round(restante / 1000);
+  el.className = 'timer ' + (crono.fase === 'foco' ? 'foco' : crono.fase === 'pausa' ? 'pausa' : '');
+  const rel = `${doisDig(Math.floor(s / 60))}:${doisDig(s % 60)}`;
+  if (!el.dataset.montado) {
+    el.dataset.montado = 1;
+    el.innerHTML = `<div class="dica" id="crFase"></div><div class="relogio" id="crRel"></div>
+      <input type="text" id="crMat" list="dlMaterias" placeholder="Matéria que vai estudar">
+      <div class="linha" id="crBotoes"></div><div class="dica" id="crHoje" style="text-align:center;margin-top:4px"></div>`;
+    $('#crMat').value = crono.materia;
+    $('#crMat').onchange = (e) => { crono.materia = e.target.value.trim(); salvarCrono(); };
+  }
+  $('#crRel').textContent = rel;
+  $('#crFase').textContent = crono.fase === 'foco' ? `🍅 Foco${crono.pausado ? ' (pausado)' : ''}` : crono.fase === 'pausa' ? '☕ Pausa' : `⏱️ Cronômetro ${crono.foco}/${crono.pausa} min`;
+  const btns = crono.fase === 'parado'
+    ? `<button class="btn peq pri" onclick="iniciarCrono()">▶ Começar</button><button class="btn peq" onclick="configCrono()" title="Tempo de foco e pausa">⚙️</button>`
+    : `<button class="btn peq" onclick="pausarCrono()">${crono.pausado ? '▶' : '⏸'}</button><button class="btn peq" onclick="pararCrono()" title="Parar e salvar o tempo">⏹</button>${crono.fase === 'pausa' ? '<button class="btn peq" onclick="iniciarCrono()" title="Pular a pausa">⏭</button>' : ''}`;
+  if ($('#crBotoes').dataset.html !== btns) { $('#crBotoes').innerHTML = btns; $('#crBotoes').dataset.html = btns; }
+  if (crono.fase !== 'parado') document.title = `${rel} ${crono.fase === 'foco' ? '🍅' : '☕'} Estudos`;
+  else if (document.title !== 'Estudos Pendrive') document.title = 'Estudos Pendrive';
+}
+function iniciarCrono() {
+  crono.materia = $('#crMat').value.trim();
+  if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  Object.assign(crono, { fase: 'foco', inicio: Date.now(), fim: Date.now() + crono.foco * 60000, pausado: false });
+  salvarCrono(); desenharCrono();
+}
+function pausarCrono() {
+  if (crono.pausado) { crono.fim = Date.now() + crono.restante; crono.pausado = false; }
+  else { crono.restante = Math.max(0, crono.fim - Date.now()); crono.pausado = true; }
+  salvarCrono(); desenharCrono();
+}
+async function registrarFoco(minutos) {
+  if (minutos < 1) return;
+  const ini = new Date(crono.inicio);
+  const inicio = `${ini.toLocaleDateString('sv')} ${ini.toTimeString().slice(0, 8)}`;
+  await api('sessoes', { json: { materia: crono.materia || 'Geral', minutos, inicio, tipo: 'foco' } }).catch(() => {});
+  atualizarHojeCrono();
+}
+function pararCrono() {
+  if (crono.fase === 'foco') {
+    const feito = crono.foco * 60000 - (crono.pausado ? crono.restante : Math.max(0, crono.fim - Date.now()));
+    registrarFoco(Math.floor(feito / 60000));
+  }
+  Object.assign(crono, { fase: 'parado', pausado: false }); salvarCrono(); desenharCrono();
+}
+function configCrono() {
+  const f = prompt('Minutos de FOCO (ex.: 25, 50):', crono.foco); if (!f) return;
+  const p = prompt('Minutos de PAUSA (ex.: 5, 10):', crono.pausa); if (!p) return;
+  crono.foco = Math.max(1, Math.min(180, +f || 25)); crono.pausa = Math.max(1, Math.min(60, +p || 5)); salvarCrono(); desenharCrono();
+}
+async function atualizarHojeCrono() {
+  try {
+    const r = await api('sessoes/resumo');
+    $('#crHoje').textContent = `Hoje: ${fmtMin(r.hoje)}${r.meta ? ` de ${fmtMin(r.meta)} (${Math.min(100, Math.round((r.hoje / r.meta) * 100))}%)` : ''}`;
+  } catch { /* desligado */ }
+}
+setInterval(() => {
+  if (crono.fase !== 'parado' && !crono.pausado && Date.now() >= crono.fim) {
+    // outra aba já tratou o fim deste bloco?
+    const salvo = JSON.parse(localStorage.getItem(CRONO_KEY) || 'null');
+    if (salvo && (salvo.fase !== crono.fase || salvo.fim !== crono.fim)) { crono = salvo; desenharCrono(); return; }
+    if (crono.fase === 'foco') {
+      registrarFoco(crono.foco);
+      Object.assign(crono, { fase: 'pausa', fim: Date.now() + crono.pausa * 60000 });
+      avisar(`🍅 ${crono.foco} min de foco concluídos! Hora da pausa de ${crono.pausa} min.`);
+    } else {
+      Object.assign(crono, { fase: 'parado' });
+      avisar('☕ Pausa encerrada. Bora para o próximo bloco!');
+    }
+    salvarCrono();
+  }
+  desenharCrono();
+}, 1000);
+window.addEventListener('storage', (e) => { if (e.key === CRONO_KEY) { crono = JSON.parse(e.newValue); desenharCrono(); } });
+desenharCrono(); atualizarHojeCrono(); carregarMaterias(); atualizarContadores(); setInterval(atualizarContadores, 60000);
 
 // ---------------- Início (fica no fim: todas as abas já registradas) ----------------
 verificar(); setInterval(verificar, 15000);

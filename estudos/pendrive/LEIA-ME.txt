@@ -99,4 +99,26 @@ EDITAL ........ Aba Edital -> envie o PDF. Com a chave do Gemini ele
                 etapas, pontuacao, materias da prova, TAF com indices e
                 pontos de atencao. Sem a chave, lista as datas achadas.
 
-BACKUP: copie a pasta  dados\  para o computador de vez em quando.
+----------------------------------------------------------
+7) MEUS MATERIAIS, ANOTACOES E REVISAO
+----------------------------------------------------------
+MEUS MATERIAIS  Seus arquivos de fora do Prodez (PDF, Word, PowerPoint,
+                Excel, fotos, TXT). Escolha a materia e o tipo e arraste
+                os arquivos. Ficam em dados\materias\<materia>\Meus
+                materiais, entram na Pesquisa e no Professor IA. Lista
+                de exercicios vira questoes.
+ANOTACOES ..... Caderno digital por materia. Salva sozinho. Botoes de IA:
+                Organizar, Resumir, Completar, Macetes e Flashcards.
+                "Exportar (.md)" baixa tudo para mandar para o Claude.
+FLASHCARDS .... Cartoes com revisao espacada (estilo Anki). Crie na mao,
+                gere com IA (de um arquivo, anotacao ou texto colado) ou
+                transforme uma questao errada em cartao. Revise todo dia:
+                espaco mostra a resposta; teclas 1 a 4 avaliam.
+REVISOES ...... Toda aula marcada como estudada volta para revisar depois
+                de 1, 7 e 30 dias. O numero vermelho no menu avisa.
+CRONOMETRO .... Na barra lateral (Pomodoro 25/5, ajustavel na engrenagem).
+                Escolha a materia e clique em Comecar. O tempo vai para o
+                Painel, o Diario e a meta diaria (Configuracoes).
+
+BACKUP: Configuracoes -> "Backup" baixa um .zip com tudo. Guarde no
+computador ou na nuvem de vez em quando.

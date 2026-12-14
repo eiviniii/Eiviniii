@@ -9,7 +9,7 @@ Sistema de estudos que roda direto do pendrive, alimentado por uma extensão do 
 | Parte | Onde | O que faz |
 |---|---|---|
 | Programa | `pendrive/programa/estudos.exe` | Servidor local (http://localhost:8765) com banco SQLite em `pendrive/dados/`. Sem instalação. |
-| Interface | abre no navegador | Painel (tempo hoje/total, sequência, questões, acertos/erros, % por matéria, tópicos com mais erros), Cursos (cronograma por semana e dia), Matérias, Pesquisa por conteúdo dos PDFs, Diário (o que estudou em cada dia), Vídeos offline, Professor IA (Gemini), **Questões** (listas de exercícios viram banco de questões com gabarito), **Juntar matéria** (PDF único / texto para IA) e **Edital** (análise com datas, vagas, etapas, TAF). |
+| Interface | abre no navegador | Painel (tempo hoje/total, sequência, questões, acertos/erros, % por matéria, tópicos com mais erros), Cursos (cronograma por semana e dia), Matérias, Pesquisa por conteúdo dos PDFs, Diário (o que estudou em cada dia), Vídeos offline, Professor IA (Gemini), **Questões** (listas de exercícios viram banco de questões com gabarito), **Juntar matéria** (PDF único / texto para IA) **Edital** (análise com datas, vagas, etapas, TAF), **Meus materiais** (seus PDFs/Word/PowerPoint de fora do Prodez, com busca no conteúdo), **Anotações** (caderno por matéria com IA para organizar/resumir), **Flashcards** com repetição espaçada, **Revisões** de 1/7/30 dias das aulas, **cronômetro Pomodoro** com meta diária e **backup** em .zip. |
 | Extensão | `pendrive/extensao/` | Captura painel e cronograma, baixa apresentação/exercícios/mapa mental de cada aula, grava a videoaula da aba enquanto você assiste. |
 
 ## Como a extensão lê a plataforma

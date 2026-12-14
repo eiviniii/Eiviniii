@@ -11,9 +11,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fundo); color: var(--texto); display: flex; min-height: 100vh; }
 a { color: var(--pri); }
-#menu { width: 220px; flex-shrink: 0; background: var(--card); border-right: 1px solid var(--borda); padding: 18px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; }
-.logo { font-size: 20px; padding: 0 10px 18px; } .logo small { display: block; font-size: 12px; color: var(--suave); }
-nav a { display: block; padding: 9px 12px; border-radius: 8px; color: var(--texto); text-decoration: none; margin-bottom: 2px; }
+#menu { width: 220px; flex-shrink: 0; background: var(--card); border-right: 1px solid var(--borda); padding: 14px 12px; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; overflow-y: auto; }
+.logo { font-size: 20px; padding: 0 10px 12px; } .logo small { display: block; font-size: 12px; color: var(--suave); }
+nav a { display: block; padding: 6px 12px; border-radius: 8px; color: var(--texto); text-decoration: none; margin-bottom: 2px; }
 nav a:hover { background: var(--fundo); } nav a.ativo { background: var(--pri-claro); color: var(--pri); font-weight: 600; }
 .status { margin-top: auto; font-size: 12px; color: var(--suave); padding: 10px; }
 main { flex: 1; padding: 26px 32px; max-width: 1300px; min-width: 0; }
@@ -62,3 +62,26 @@ iframe.visualizador { width: 100%; height: 75vh; border: 1px solid var(--borda);
 #opcoes .alt.errada { background: var(--erro-claro); border-color: var(--erro); }
 #opcoes .alt:disabled { cursor: default; opacity: 1; }
 details summary { cursor: pointer; padding: 4px 0; }
+/* ---- extras: materiais próprios, anotações, flashcards, cronômetro ---- */
+nav a .cont { float: right; background: var(--erro); color: #fff; border-radius: 10px; font-size: 11px; padding: 0 7px; line-height: 18px; margin-top: 2px; }
+.soltar { border: 2px dashed var(--borda); border-radius: var(--raio); padding: 26px; text-align: center; color: var(--suave); cursor: pointer; transition: .15s; }
+.soltar.sobre, .soltar:hover { border-color: var(--pri); background: var(--pri-claro); color: var(--pri); }
+.envios { font-size: 13px; margin-top: 8px; } .envios div { padding: 2px 0; }
+.notas { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; } @media (max-width: 900px) { .notas { grid-template-columns: 1fr; } }
+.lista-notas { max-height: 72vh; overflow-y: auto; } .nota-item { padding: 9px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; margin-bottom: 4px; }
+.nota-item:hover { background: var(--fundo); } .nota-item.sel { border-color: var(--pri); background: var(--pri-claro); }
+.nota-item b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nota-item .dica { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+textarea.editor { min-height: 52vh; resize: vertical; font-size: 15px; line-height: 1.6; }
+.preview { min-height: 52vh; border: 1px solid var(--borda); border-radius: 8px; padding: 12px 16px; overflow: auto; }
+.carta { min-height: 240px; display: flex; flex-direction: column; justify-content: center; text-align: center; font-size: 19px; padding: 28px; white-space: pre-wrap; }
+.carta .verso { border-top: 1px dashed var(--borda); margin-top: 18px; padding-top: 18px; color: var(--texto); font-size: 17px; }
+.botoes-carta { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; } .botoes-carta .btn { padding: 12px 6px; text-align: center; }
+.botoes-carta .b0 { border-color: var(--erro); color: var(--erro); } .botoes-carta .b3 { border-color: var(--ok); color: var(--ok); }
+.timer { border: 1px solid var(--borda); border-radius: 10px; padding: 10px; margin: 12px 0 0; font-size: 13px; }
+.timer .relogio { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; letter-spacing: 1px; }
+.timer.foco .relogio { color: var(--erro); } .timer.pausa .relogio { color: var(--ok); }
+.timer input { padding: 5px 8px; font-size: 13px; margin: 6px 0; } .timer .linha { justify-content: center; gap: 6px; }
+.hoje-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.hoje-grade a { display: block; text-decoration: none; color: var(--texto); border: 1px solid var(--borda); border-radius: 10px; padding: 10px 12px; }
+.hoje-grade a:hover { border-color: var(--pri); } .hoje-grade .n { font-size: 24px; font-weight: 700; } .hoje-grade .alerta .n { color: var(--erro); }
+.contagem { font-weight: 700; color: var(--pri); white-space: nowrap; }

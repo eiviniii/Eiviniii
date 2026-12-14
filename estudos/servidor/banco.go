@@ -116,8 +116,50 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 	if tem == 0 {
 		d.Exec(`ALTER TABLE topicos_erro ADD COLUMN acertos INTEGER`)
 	}
+	colunas := []struct{ tabela, coluna, tipo string }{
+		{"arquivos", "origem", "TEXT"}, // 'meu' = material enviado por você (fora do Prodez)
+		{"arquivos", "tags", "TEXT"},
+		{"anotacoes", "titulo", "TEXT"},
+		{"anotacoes", "materia", "TEXT"},
+		{"anotacoes", "atualizado_em", "TEXT"},
+		{"anotacoes", "fixada", "INTEGER DEFAULT 0"},
+	}
+	for _, c := range colunas {
+		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+c.tabela+`') WHERE name=?`, c.coluna).Scan(&tem)
+		if tem == 0 {
+			if _, err := d.Exec(`ALTER TABLE ` + c.tabela + ` ADD COLUMN ` + c.coluna + ` ` + c.tipo); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if _, err := d.Exec(esquemaExtras); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
+
+// tabelas das funções de revisão (flashcards, revisões de aula, sessões do cronômetro)
+const esquemaExtras = `
+CREATE TABLE IF NOT EXISTS flashcards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  materia TEXT, frente TEXT NOT NULL, verso TEXT NOT NULL, origem TEXT,
+  intervalo INTEGER DEFAULT 0, facilidade REAL DEFAULT 2.5, repeticoes INTEGER DEFAULT 0,
+  proxima TEXT DEFAULT (date('now','localtime')), acertos INTEGER DEFAULT 0, erros INTEGER DEFAULT 0,
+  criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS flashcards_proxima ON flashcards(proxima);
+CREATE TABLE IF NOT EXISTS revisoes (
+  aula_id INTEGER REFERENCES aulas(id) ON DELETE CASCADE,
+  etapa INTEGER, feita_em TEXT DEFAULT (datetime('now','localtime')),
+  PRIMARY KEY (aula_id, etapa)
+);
+CREATE TABLE IF NOT EXISTS sessoes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  materia TEXT, minutos INTEGER, inicio TEXT, tipo TEXT,
+  criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS sessoes_data ON sessoes(date(inicio));
+`
 
 func getConfig(chave string) string {
 	var v string

@@ -52,6 +52,7 @@ func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("POST /api/config", postConfigAPI)
 	m.HandleFunc("POST /api/ia", postIA)
 	registrarExtras(m)
+	registrarMeus(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -443,8 +444,14 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	origem := r.FormValue("origem")
+	if origem != "meu" {
+		origem = "prodez"
+	}
 	pastaRel := filepath.Join("materias", nomeSeguro(materia))
-	if semana > 0 {
+	if origem == "meu" {
+		pastaRel = filepath.Join(pastaRel, "Meus materiais")
+	} else if semana > 0 {
 		pastaRel = filepath.Join(pastaRel, fmt.Sprintf("Semana %02d", semana))
 	}
 	pastaRel = filepath.Join(pastaRel, nomeSeguro(tipo))
@@ -470,8 +477,8 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 	if aulaID != 0 {
 		aula = aulaID
 	}
-	res, err := db.Exec(`INSERT INTO arquivos(aula_id,materia,tipo,nome,caminho,origem_url,sha256,tamanho) VALUES(?,?,?,?,?,?,?,?)`,
-		aula, materia, tipo, base+ext, filepath.ToSlash(rel), r.FormValue("origem_url"), hash, tam)
+	res, err := db.Exec(`INSERT INTO arquivos(aula_id,materia,tipo,nome,caminho,origem_url,sha256,tamanho,origem,tags) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		aula, materia, tipo, base+ext, filepath.ToSlash(rel), r.FormValue("origem_url"), hash, tam, origem, strings.TrimSpace(r.FormValue("tags")))
 	if err != nil {
 		falha(w, err, 500)
 		return
@@ -507,10 +514,19 @@ func moverArquivo(de, para string) error {
 }
 
 func getArquivos(w http.ResponseWriter, r *http.Request) {
-	q := `SELECT f.id,f.materia,f.tipo,f.nome,f.caminho,f.tamanho,f.criado_em,f.aula_id,
+	q := `SELECT f.id,f.materia,f.tipo,f.nome,f.caminho,f.tamanho,f.criado_em,f.aula_id,f.origem,f.tags,
 		a.titulo AS aula, a.semana, a.dia, a.professor
 		FROM arquivos f LEFT JOIN aulas a ON a.id=f.aula_id WHERE 1=1`
 	var args []any
+	if o := r.URL.Query().Get("origem"); o == "meu" {
+		q += ` AND f.origem='meu'`
+	} else if o == "prodez" {
+		q += ` AND COALESCE(f.origem,'prodez')<>'meu'`
+	}
+	if t := r.URL.Query().Get("tipo"); t != "" {
+		q += ` AND f.tipo=?`
+		args = append(args, t)
+	}
 	if m := r.URL.Query().Get("materia"); m != "" {
 		q += ` AND f.materia=?`
 		args = append(args, m)
@@ -543,11 +559,14 @@ func delArquivo(w http.ResponseWriter, r *http.Request) {
 
 func getMaterias(w http.ResponseWriter, r *http.Request) {
 	l, err := linhas(db.Query(`SELECT materia,
-		SUM(arquivos) AS arquivos, SUM(videos) AS videos, SUM(aulas) AS aulas, SUM(estudadas) AS estudadas FROM (
-		  SELECT materia, COUNT(*) arquivos, 0 videos, 0 aulas, 0 estudadas FROM arquivos GROUP BY materia
-		  UNION ALL SELECT materia, 0, COUNT(*), 0, 0 FROM videos WHERE finalizado=1 GROUP BY materia
-		  UNION ALL SELECT materia, 0, 0, COUNT(*), SUM(estudada_em IS NOT NULL OR concluida=1) FROM aulas WHERE materia<>'' GROUP BY materia
-		) GROUP BY materia ORDER BY materia`))
+		SUM(arquivos) AS arquivos, SUM(videos) AS videos, SUM(aulas) AS aulas, SUM(estudadas) AS estudadas,
+		SUM(meus) AS meus, SUM(notas) AS notas, SUM(cards) AS flashcards FROM (
+		  SELECT materia, COUNT(*) arquivos, 0 videos, 0 aulas, 0 estudadas, SUM(origem='meu') meus, 0 notas, 0 cards FROM arquivos GROUP BY materia
+		  UNION ALL SELECT materia, 0, COUNT(*), 0, 0, 0, 0, 0 FROM videos WHERE finalizado=1 GROUP BY materia
+		  UNION ALL SELECT materia, 0, 0, COUNT(*), SUM(estudada_em IS NOT NULL OR concluida=1), 0, 0, 0 FROM aulas WHERE materia<>'' GROUP BY materia
+		  UNION ALL SELECT n.materia, 0, 0, 0, 0, 0, COUNT(*), 0 FROM anotacoes n WHERE COALESCE(n.materia,'')<>'' GROUP BY n.materia
+		  UNION ALL SELECT materia, 0, 0, 0, 0, 0, 0, COUNT(*) FROM flashcards WHERE materia<>'Sem matéria' GROUP BY materia
+		) WHERE materia IS NOT NULL GROUP BY materia ORDER BY materia`))
 	if err != nil {
 		falha(w, err, 500)
 		return
@@ -590,9 +609,10 @@ func getBusca(w http.ResponseWriter, r *http.Request) {
 	aulas, _ := linhas(db.Query(`SELECT a.id,a.titulo,a.materia,a.professor,a.semana,a.dia,a.estudada_em,c.nome AS curso,a.curso_id
 		FROM aulas a JOIN cursos c ON c.id=a.curso_id
 		WHERE a.titulo LIKE ? OR a.materia LIKE ? OR a.professor LIKE ? LIMIT 50`, like, like, like))
-	notas, _ := linhas(db.Query(`SELECT n.texto,n.criado_em,a.titulo AS aula FROM anotacoes n LEFT JOIN aulas a ON a.id=n.aula_id
-		WHERE n.texto LIKE ? ORDER BY n.criado_em DESC LIMIT 30`, like))
-	responder(w, map[string]any{"arquivos": arqs, "aulas": aulas, "anotacoes": notas})
+	notas, _ := linhas(db.Query(`SELECT n.id,n.titulo,n.texto,COALESCE(n.materia,a.materia) AS materia,n.criado_em,a.titulo AS aula FROM anotacoes n LEFT JOIN aulas a ON a.id=n.aula_id
+		WHERE n.texto LIKE ? OR n.titulo LIKE ? ORDER BY COALESCE(n.atualizado_em,n.criado_em) DESC LIMIT 30`, like, like))
+	cards, _ := linhas(db.Query(`SELECT id,materia,frente,verso FROM flashcards WHERE frente LIKE ? OR verso LIKE ? LIMIT 30`, like, like))
+	responder(w, map[string]any{"arquivos": arqs, "aulas": aulas, "anotacoes": notas, "flashcards": cards})
 }
 
 func getDia(w http.ResponseWriter, r *http.Request) {
@@ -605,8 +625,11 @@ func getDia(w http.ResponseWriter, r *http.Request) {
 		FROM aulas a JOIN cursos c ON c.id=a.curso_id WHERE date(a.estudada_em)=? ORDER BY a.estudada_em`, d))
 	arqs, _ := linhas(db.Query(`SELECT id,materia,tipo,nome,caminho,criado_em FROM arquivos WHERE date(criado_em)=? ORDER BY criado_em`, d))
 	vids, _ := linhas(db.Query(`SELECT id,materia,titulo,caminho,criado_em FROM videos WHERE finalizado=1 AND date(criado_em)=?`, d))
-	notas, _ := linhas(db.Query(`SELECT n.texto,n.criado_em,a.titulo AS aula FROM anotacoes n LEFT JOIN aulas a ON a.id=n.aula_id WHERE date(n.criado_em)=?`, d))
-	resp := map[string]any{"data": d, "aulas": aulas, "arquivos": arqs, "videos": vids, "anotacoes": notas}
+	notas, _ := linhas(db.Query(`SELECT n.id,n.titulo,n.texto,n.criado_em,a.titulo AS aula FROM anotacoes n LEFT JOIN aulas a ON a.id=n.aula_id
+		WHERE date(n.criado_em)=? OR date(n.atualizado_em)=?`, d, d))
+	sess, _ := linhas(db.Query(`SELECT materia, SUM(minutos) AS minutos, COUNT(*) AS sessoes FROM sessoes WHERE date(inicio)=? GROUP BY materia ORDER BY 2 DESC`, d))
+	revs, _ := linhas(db.Query(`SELECT r.etapa,a.titulo,a.materia FROM revisoes r JOIN aulas a ON a.id=r.aula_id WHERE date(r.feita_em)=?`, d))
+	resp := map[string]any{"data": d, "aulas": aulas, "arquivos": arqs, "videos": vids, "anotacoes": notas, "sessoes": sess, "revisoes": revs}
 	if len(painel) > 0 {
 		resp["painel"] = painel[0]
 	}
@@ -619,6 +642,8 @@ func getCalendario(w http.ResponseWriter, r *http.Request) {
 		UNION ALL SELECT date(criado_em), COUNT(*), 0 FROM arquivos GROUP BY 1
 		UNION ALL SELECT date(criado_em), COUNT(*), 0 FROM videos WHERE finalizado=1 GROUP BY 1
 		UNION ALL SELECT data, 0, COALESCE(tempo_hoje_min,0) FROM painel
+		UNION ALL SELECT date(inicio), 0, SUM(minutos) FROM sessoes GROUP BY 1
+		UNION ALL SELECT date(COALESCE(atualizado_em,criado_em)), COUNT(*), 0 FROM anotacoes GROUP BY 1
 		) GROUP BY data ORDER BY data DESC LIMIT 400`))
 	if err != nil {
 		falha(w, err, 500)
@@ -766,7 +791,8 @@ func getConfigAPI(w http.ResponseWriter, r *http.Request) {
 	if modelo == "" {
 		modelo = modeloPadrao
 	}
-	responder(w, map[string]any{"gemini_configurado": chave != "", "gemini_chave": mascara, "gemini_modelo": modelo})
+	responder(w, map[string]any{"gemini_configurado": chave != "", "gemini_chave": mascara, "gemini_modelo": modelo,
+		"meta_minutos": atoi(getConfig("meta_minutos"))})
 }
 
 func postConfigAPI(w http.ResponseWriter, r *http.Request) {
@@ -780,6 +806,11 @@ func postConfigAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	if v, ok := b["gemini_modelo"]; ok && v != "" {
 		setConfig("gemini_modelo", strings.TrimSpace(v))
+	}
+	if v, ok := b["meta_minutos"]; ok {
+		if n := atoi(strings.TrimSpace(v)); n >= 0 && n <= 1440 {
+			setConfig("meta_minutos", strconv.Itoa(n))
+		}
 	}
 	responder(w, map[string]any{"ok": true})
 }
