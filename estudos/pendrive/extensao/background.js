@@ -55,40 +55,165 @@ async function noSite(tabId, funcao, ...args) {
 // Assim pegamos o endereço real do PDF quando o site abre um visualizador em vez de um link.
 async function instalarEspiao(tabId) {
   await chrome.scripting.executeScript({
-    target: { tabId }, world: 'MAIN',
+    target: { tabId, allFrames: true }, world: 'MAIN',
     func: () => {
       if (window.__estudosEspiao) return;
       window.__estudosEspiao = true;
-      const RE = /pdf|image\/(png|jpe?g|webp)|octet-stream|officedocument/i;
+      const RE = /pdf|image\/(png|jpe?g|webp)|octet-stream|officedocument|msword|powerpoint/i;
+      const RE_BIN = /pdf|octet-stream|officedocument|msword|powerpoint|zip/i;
+      const raiz = document.documentElement;
+      // guarda os PRÓPRIOS BYTES dos arquivos que a página carrega: assim não depende do link
+      // (links assinados expiram, visualizadores usam blob: e a extensão não consegue baixar de novo)
+      const guardados = (window.__estudosArquivos = []);
       const guardar = (u) => {
         try {
           const abs = new URL(u, location.href).href;
-          const d = document.documentElement.dataset;
+          const d = raiz.dataset;
           const l = JSON.parse(d.estudosUrls || '[]');
           l.push(abs); // repete de propósito: abrir o mesmo arquivo de novo também conta
           d.estudosUrls = JSON.stringify(l.slice(-300));
           d.estudosTotal = String(+(d.estudosTotal || 0) + 1);
         } catch {}
       };
+      const nomeDisp = (d) => { const m = d && (d.match(/filename\*\s*=\s*(?:UTF-8'')?([^;]+)/i) || d.match(/filename\s*=\s*"?([^";]+)"?/i)); try { return m ? decodeURIComponent(m[1].trim()) : ''; } catch { return m ? m[1] : ''; } };
+      const guardarBlob = async (blob, url, tipo, nome) => {
+        try {
+          if (!(blob instanceof Blob) || blob.size < 600 || blob.size > 120e6) return;
+          const c = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+          const pdf = c[0] === 0x25 && c[1] === 0x50 && c[2] === 0x44 && c[3] === 0x46; // %PDF
+          const zip = c[0] === 0x50 && c[1] === 0x4b; // docx/pptx
+          const img = /image\/(png|jpe?g|webp)/i.test(tipo || blob.type) && blob.size > 40e3; // páginas de mapa mental
+          if (!pdf && !zip && !img) return;
+          if (guardados.some((g) => g.blob === blob || (g.blob.size === blob.size && !g.levado && Date.now() - g.t < 4000))) return; // mesmo arquivo (fetch + blob:)
+          guardados.push({ blob, url: String(url || ''), tipo: pdf ? 'application/pdf' : (tipo || blob.type || ''), nome: nome || '', t: Date.now() });
+          if (guardados.length > 60) guardados.splice(0, guardados.length - 60);
+          raiz.dataset.estudosBytes = String(+(raiz.dataset.estudosBytes || 0) + 1);
+        } catch {}
+      };
+      // respostas JSON da API: links de PDF dentro delas e PDF em base64 ("JVBERi0" = "%PDF-")
+      const respostasJSON = (window.__estudosJSON = []);
+      const olharJSON = (t, url) => {
+        try {
+          if (!t || t.length > 30e6) return;
+          if (t.length < 3e6 && /^\s*[[{]/.test(t)) { respostasJSON.push({ url: String(url), t: Date.now(), texto: t }); if (respostasJSON.length > 80) respostasJSON.shift(); }
+          const limpo = t.replace(/\\\//g, '/');
+          for (const m of limpo.matchAll(/https?:\/\/[^"'\s<>\\]+?\.(pdf|pptx?|docx?)(\?[^"'\s<>\\]*)?(?=["'\s<>\\]|$)/gi)) guardar(m[0]);
+          for (const m of t.matchAll(/(?:data:application\/pdf;base64,)?(JVBERi0[A-Za-z0-9+/=\\n]{300,})/g)) {
+            const b64 = m[1].replace(/\\n|\s/g, '');
+            const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+            guardarBlob(new Blob([u8], { type: 'application/pdf' }), url, 'application/pdf', '');
+          }
+        } catch {}
+      };
       const fetchOrig = window.fetch;
       window.fetch = async function (...a) {
         const r = await fetchOrig.apply(this, a);
-        try { if (RE.test(r.headers.get('content-type') || '')) guardar(r.url || (a[0]?.url ?? a[0])); } catch {}
+        try {
+          const ct = r.headers.get('content-type') || '';
+          const url = r.url || (a[0]?.url ?? a[0]);
+          if (RE.test(ct)) guardar(url);
+          if (r.status === 200 && (RE_BIN.test(ct) || /image\//.test(ct) || /\.pdf(\?|#|$)/i.test(url))) r.clone().blob().then((b) => guardarBlob(b, url, ct, nomeDisp(r.headers.get('content-disposition')))).catch(() => {});
+          else if (r.status === 200 && /json|text\/plain/i.test(ct)) r.clone().text().then((t) => olharJSON(t, url)).catch(() => {});
+        } catch {}
         return r;
       };
       const abrir = XMLHttpRequest.prototype.open;
       XMLHttpRequest.prototype.open = function (m, u, ...r) {
-        this.addEventListener('load', () => { try { if (RE.test(this.getResponseHeader('content-type') || '')) guardar(this.responseURL || u); } catch {} });
+        this.addEventListener('load', () => {
+          try {
+            const ct = this.getResponseHeader('content-type') || '';
+            if (RE.test(ct)) guardar(this.responseURL || u);
+            if (this.status !== 200) return;
+            const disp = nomeDisp(this.getResponseHeader('content-disposition'));
+            if ((this.responseType === '' || this.responseType === 'text') && /json|text\/plain/i.test(ct)) olharJSON(this.responseText, this.responseURL || u);
+            else if (this.responseType === 'json' && this.response) olharJSON(JSON.stringify(this.response), this.responseURL || u);
+            else if (this.responseType === 'blob') guardarBlob(this.response, this.responseURL || u, ct, disp);
+            else if (this.responseType === 'arraybuffer') guardarBlob(new Blob([this.response], { type: ct }), this.responseURL || u, ct, disp);
+          } catch {}
+        });
         return abrir.call(this, m, u, ...r);
+      };
+      // visualizadores criam blob:… com o PDF inteiro
+      const criarURL = URL.createObjectURL;
+      URL.createObjectURL = function (o) {
+        const u = criarURL.call(this, o);
+        try { if (o instanceof Blob) guardarBlob(o, u, o.type, ''); } catch {}
+        return u;
+      };
+      // botão "baixar" que cria um <a download> e clica: durante a captura guardamos em vez de abrir a janela de salvar
+      const clicarA = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        try {
+          if (raiz.dataset.estudosCaptura === '1' && (this.hasAttribute('download') || /^blob:/.test(this.href))) {
+            guardar(this.href);
+            if (/^(blob|data):/.test(this.href)) fetchOrig(this.href).then((r) => r.blob()).then((b) => guardarBlob(b, this.href, b.type, this.download)).catch(() => {});
+            return;
+          }
+        } catch {}
+        return clicarA.call(this);
       };
       const winOpen = window.open;
       window.open = function (u, ...r) {
         if (u) guardar(u);
-        if (document.documentElement.dataset.estudosCaptura === '1') return null; // durante a captura não abre abas
+        if (raiz.dataset.estudosCaptura === '1') {
+          if (/^blob:/.test(String(u))) fetchOrig(u).then((x) => x.blob()).then((b) => guardarBlob(b, u, b.type, '')).catch(() => {});
+          return null; // durante a captura não abre abas
+        }
         return winOpen.call(this, u, ...r);
       };
     },
   }).catch(() => {});
+}
+
+// recolhe (de todos os frames da aba) os arquivos guardados pelo espião entre "desde" e "ate"
+async function colherArquivos(tabId, desde = 0, ate = Infinity) {
+  const res = await chrome.scripting.executeScript({
+    target: { tabId, allFrames: true }, world: 'MAIN',
+    func: async (d, a) => {
+      const l = (window.__estudosArquivos || []).filter((g) => g.t >= d && g.t <= a && !g.levado);
+      const out = [];
+      for (const g of l) {
+        g.levado = true;
+        const dataUrl = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ok(''); fr.readAsDataURL(g.blob); });
+        if (dataUrl) out.push({ dataUrl, url: g.url, tipo: g.tipo, nome: g.nome, t: g.t, tamanho: g.blob.size });
+      }
+      return out;
+    },
+    args: [desde, ate === Infinity ? 9e15 : ate],
+  }).catch(() => []);
+  const todos = res.flatMap((r) => r.result || []);
+  // o mesmo arquivo pode ter vindo de dois frames: fica o primeiro de cada tamanho
+  const vistos = new Set();
+  return todos.filter((x) => !vistos.has(x.tamanho) && vistos.add(x.tamanho));
+}
+
+async function blobDeDataUrl(d) { return (await fetch(d)).blob(); }
+
+// abre um link (visualizador do site) numa aba escondida, espera carregar e pega o arquivo de lá
+async function colherDeAba(url, espera = 9000) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    const fim = Date.now() + espera;
+    let achados = [];
+    while (Date.now() < fim) {
+      await dormir(900);
+      const t = await chrome.tabs.get(tab.id).catch(() => null);
+      if (!t) break;
+      // a própria aba é o PDF (visualizador do navegador)
+      if (/\.pdf(\?|#|$)/i.test(t.url || '')) { try { return [{ ...(await baixar(null, t.url)), viaUrl: t.url }]; } catch {} }
+      await instalarEspiao(tab.id);
+      achados = await colherArquivos(tab.id);
+      if (achados.length) break;
+      const urls = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () =>
+        [...document.querySelectorAll('iframe[src],embed[src],object[data],a[download][href]')].map((e) => e.src || e.data || e.href).filter((u) => u && !/^javascript:/.test(u)),
+      }).then((r) => r.flatMap((x) => x.result || [])).catch(() => []);
+      for (const u of urls) {
+        try { const a = await baixar(tab.id, u); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: u }]; } catch {}
+      }
+    }
+    return Promise.all(achados.map(async (x) => ({ blob: await blobDeDataUrl(x.dataUrl), tipo: x.tipo, disp: x.nome ? `attachment; filename="${x.nome}"` : '', final: x.url })));
+  } finally { chrome.tabs.remove(tab.id).catch(() => {}); }
 }
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -182,7 +307,51 @@ async function capturarCursoInteiro(tabId, nomeCurso) {
 
 async function lerAulaAtual(tabId) {
   await instalarEspiao(tabId);
-  const r = await noSite(tabId, 'lerMateriais', { clicar: true });
+  const previa = await noSite(tabId, 'lerMateriais').catch(() => ({}));
+  // durante os cliques: downloads "de verdade" do site também vão para o pendrive
+  const { interceptar: antes } = await chrome.storage.session.get('interceptar');
+  await chrome.storage.session.set({ interceptar: { materia: previa.materia || '', aula_url: previa.aula_url, titulo: previa.titulo, tabId, expira: Date.now() + 90e3, silencioso: true } });
+  const abasNovas = [];
+  const novaAba = (t) => { if (t.openerTabId === tabId) abasNovas.push({ id: t.id, t: Date.now() }); };
+  chrome.tabs.onCreated.addListener(novaAba);
+  let r;
+  try { r = await noSite(tabId, 'lerMateriais', { clicar: true }); }
+  finally {
+    chrome.tabs.onCreated.removeListener(novaAba);
+    if (antes && antes.expira > Date.now()) await chrome.storage.session.set({ interceptar: antes });
+    else await chrome.storage.session.remove('interceptar');
+  }
+  const janelaDe = (t) => (r.janelas || []).find((j) => t >= j.t0 - 300 && t <= j.t1 + 300);
+  // 1) bytes guardados pelo espião em cada clique
+  const pegos = await colherArquivos(tabId, (r.janelas?.[0]?.t0 || Date.now()) - 300);
+  const capturas = [];
+  for (const x of pegos) {
+    const j = janelaDe(x.t);
+    capturas.push({ dataUrl: x.dataUrl, tipoMime: x.tipo, url: x.url, nomeArq: x.nome, tipo: j?.tipo || tipoPorNome(x.nome || x.url), janela: j?.k ?? -1 });
+  }
+  // 2) abas que o site abriu (visualizador em outra aba)
+  for (const a of abasNovas) {
+    const t = await chrome.tabs.get(a.id).catch(() => null);
+    if (!t) continue;
+    const url = t.pendingUrl || t.url;
+    chrome.tabs.remove(a.id).catch(() => {});
+    if (!url || !/^https?:/.test(url)) continue;
+    const arqs = await colherDeAba(url).catch(() => []);
+    const j = janelaDe(a.t);
+    for (const x of arqs) {
+      const dataUrl = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(x.blob); });
+      capturas.push({ dataUrl, tipoMime: x.tipo, url: x.viaUrl || x.final || url, tipo: j?.tipo || 'Outros', janela: j?.k ?? -1 });
+    }
+  }
+  // um arquivo capturado por bytes substitui o link/aviso de falha do mesmo clique
+  const janelasComBytes = new Set(capturas.map((c) => c.janela));
+  const itens = r.itens.filter((it) => it.janela == null || !janelasComBytes.has(it.janela));
+  const porJanela = {};
+  for (const c of capturas) {
+    const n = (porJanela[c.janela] = (porJanela[c.janela] || 0) + 1);
+    itens.push({ url: c.url || '', bytes: c.dataUrl, tipoMime: c.tipoMime, tipo: c.tipo, nome: c.nomeArq || `${c.tipo} - ${r.titulo}${n > 1 ? ` (${n})` : ''}` });
+  }
+  r.itens = itens;
   // liga a aula ao cronograma (pelo endereço ou pelo título) e corrige a matéria
   const aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
   return { ...r, aula };
@@ -192,7 +361,7 @@ async function baixarAulas(tabId, quantas, meta = {}) {
   const resumo = [];
   for (let i = 0; i < quantas; i++) {
     const r = await lerAulaAtual(tabId);
-    const itens = r.itens.filter((x) => x.url);
+    const itens = r.itens.filter((x) => x.url || x.bytes);
     const res = await baixarTodos(tabId, itens, { materia: meta.materia || r.materia || r.aula?.materia || '', aula_url: r.aula_url, titulo: r.titulo });
     resumo.push({ titulo: r.titulo, materia: r.materia, ok: res.filter((x) => x.ok).length, falhas: res.filter((x) => !x.ok).length + r.itens.filter((x) => !x.url).length });
     if (i === quantas - 1) break;
@@ -263,7 +432,17 @@ async function baixarTodos(tabId, itens, meta) {
   const resultado = [];
   for (const item of itens) {
     try {
-      const arq = await baixar(tabId, item.url);
+      let arq;
+      if (item.bytes) arq = { blob: await blobDeDataUrl(item.bytes), tipo: item.tipoMime || '', disp: '', final: item.url };
+      else {
+        try { arq = await baixar(tabId, item.url); }
+        catch (e) {
+          // o link abre uma página (visualizador): abre escondido e pega o arquivo de lá
+          const [x] = await colherDeAba(item.url).catch(() => []);
+          if (!x) throw e;
+          arq = x;
+        }
+      }
       const r = await enviarArquivo(arq, item, meta);
       resultado.push({ nome: item.nome, ok: true, duplicado: r.duplicado, caminho: r.caminho });
     } catch (e) {
@@ -285,7 +464,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
     const arq = await baixar(interceptar.tabId, url);
     const nome = nomeDoArquivo(arq.disp, url, item.filename?.split(/[\\/]/).pop(), arq.tipo);
     const r = await enviarArquivo(arq, { url, nome, tipo: tipoPorNome(nome) }, interceptar);
-    avisar('Salvo no pendrive', `${nome} → ${interceptar.materia || 'matéria da aula'}${r.duplicado ? ' (já existia)' : ''}`);
+    if (!interceptar.silencioso) avisar('Salvo no pendrive', `${nome} → ${interceptar.materia || 'matéria da aula'}${r.duplicado ? ' (já existia)' : ''}`);
   } catch (e) {
     avisar('Não consegui salvar', `${url.slice(0, 80)}: ${e.message}`);
   }
@@ -293,6 +472,107 @@ chrome.downloads.onCreated.addListener(async (item) => {
 
 function avisar(titulo, msg) {
   chrome.notifications.create({ type: 'basic', iconUrl: 'icones/128.png', title: titulo, message: msg });
+}
+
+
+// ---------- flashcards da plataforma → flashcards do sistema (com repetição espaçada) ----------
+let importacao = null; // { tabId, feitos, novos, total, cancelar }
+
+function cartaDoCard(c) {
+  const frente = [c.topico ? `[${c.topico}]` : '', c.pergunta, c.opcoes?.length > 1 ? c.opcoes.map((o) => `( ) ${o}`).join('\n') : ''].filter(Boolean).join('\n\n').trim();
+  const verso = [c.certas?.length ? '✔ ' + c.certas.join(' / ') : '', c.resposta].filter(Boolean).join('\n\n').trim();
+  return { materia: c.materia || 'Flashcards Prodez', frente, verso };
+}
+
+// procura listas de cartões em respostas JSON da plataforma (bem mais rápido que passar um por um)
+function cartasDoJSON(raiz) {
+  const K_F = /^(pergunta|question|frente|front|enunciado|questao|quest[aã]o|texto_pergunta|prompt|title|titulo)$/i;
+  const K_V = /^(resposta|answer|verso|back|resposta_correta|correct_answer|explicacao|explanation|comentario|justificativa)$/i;
+  const K_M = /^(assunto|topico|t[oó]pico|materia|mat[eé]ria|disciplina|tema|categoria|subject|topic|deck|baralho)$/i;
+  const K_ALT = /^(alternativas|opcoes|op[cç][oõ]es|options|answers|choices|respostas|itens)$/i;
+  const K_OK = /^(correta|correct|is_correct|isCorrect|certa|gabarito|verdadeira|right)$/i;
+  const textoDe = (v) => typeof v === 'string' ? v.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+    : v && typeof v === 'object' ? textoDe(v.nome ?? v.name ?? v.titulo ?? v.title ?? v.texto ?? v.text ?? '') : '';
+  const out = [];
+  const visitar = (o, materiaPai) => {
+    if (Array.isArray(o)) { o.forEach((x) => visitar(x, materiaPai)); return; }
+    if (!o || typeof o !== 'object') return;
+    const ks = Object.keys(o);
+    const km = ks.find((k) => K_M.test(k));
+    const materia = km ? textoDe(o[km]) || materiaPai : materiaPai;
+    const kf = ks.find((k) => K_F.test(k) && typeof o[k] === 'string');
+    if (kf) {
+      let verso = textoDe(o[ks.find((k) => K_V.test(k) && typeof o[k] === 'string')] || '');
+      const ka = ks.find((k) => K_ALT.test(k) && Array.isArray(o[k]));
+      const alts = ka ? o[ka].map((a) => typeof a === 'string' ? { t: a, ok: false } : { t: textoDe(a.texto ?? a.text ?? a.descricao ?? a.alternativa ?? a.conteudo ?? a.label ?? ''), ok: !!a[Object.keys(a).find((k) => K_OK.test(k))] }) : [];
+      const certas = alts.filter((a) => a.ok).map((a) => a.t);
+      if (certas.length) verso = '✔ ' + certas.join(' / ') + (verso ? '\n\n' + verso : '');
+      const frente = textoDe(o[kf]) + (alts.length > 1 ? '\n\n' + alts.map((a) => `( ) ${a.t}`).join('\n') : '');
+      if (frente.length > 3 && verso) out.push({ materia: materia || 'Flashcards Prodez', frente, verso });
+    }
+    for (const k of ks) if (o[k] && typeof o[k] === 'object') visitar(o[k], materia);
+  };
+  visitar(raiz, '');
+  return out;
+}
+
+async function cartasDasRespostas(tabId) {
+  const res = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, world: 'MAIN', func: () => (window.__estudosJSON || []).map((x) => x.texto) }).catch(() => []);
+  const cartas = [];
+  for (const t of res.flatMap((r) => r.result || [])) { try { cartas.push(...cartasDoJSON(JSON.parse(t))); } catch {} }
+  const vistos = new Set();
+  return cartas.filter((c) => !vistos.has(c.frente) && vistos.add(c.frente));
+}
+
+function progressoImportacao() {
+  if (!importacao) return;
+  chrome.action.setBadgeText({ tabId: importacao.tabId, text: String(importacao.feitos) }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId: importacao.tabId, color: '#7048e8' }).catch(() => {});
+}
+
+async function importarFlashcards(tabId, maximo = 300) {
+  if (importacao) return { emAndamento: true, ...importacao };
+  importacao = { tabId, feitos: 0, novos: 0, repetidos: 0, total: 0, cancelar: false, viaJSON: 0 };
+  await instalarEspiao(tabId);
+  const lote = [];
+  const enviarLote = async () => {
+    if (!lote.length) return;
+    const r = await api('flashcards/importar', { json: { origem: 'prodez', cartas: lote.splice(0) } }).catch(() => ({}));
+    importacao.novos += r.novos || 0; importacao.repetidos += r.repetidos || 0;
+  };
+  try {
+    // 1) o que a plataforma já mandou em JSON (lista inteira, quando existe)
+    const doJSON = await cartasDasRespostas(tabId);
+    if (doJSON.length >= 5) { lote.push(...doJSON); importacao.viaJSON = doJSON.length; await enviarLote(); }
+    // 2) passa card por card na janela aberta: lê, vira, guarda, próximo
+    let primeiro = null, semMudar = 0;
+    for (let i = 0; i < maximo; i++) {
+      if (importacao.cancelar) break;
+      const c = await noSite(tabId, 'lerFlashcard');
+      if (!c) { if (i === 0 && !importacao.viaJSON) throw new Error('Abra a janela de Flashcards do site (botão "Flashcards") e tente de novo.'); break; }
+      importacao.total = c.total || importacao.total;
+      const chave = c.pergunta + '|' + c.pos;
+      if (primeiro === null) primeiro = chave; else if (chave === primeiro) break; // deu a volta
+      const carta = cartaDoCard(c);
+      if (carta.frente && carta.verso) lote.push(carta);
+      importacao.feitos++;
+      progressoImportacao();
+      if (lote.length >= 20) await enviarLote();
+      if (c.total && c.pos >= c.total) break;
+      const andou = await noSite(tabId, 'proximoFlashcard');
+      if (!andou && ++semMudar >= 2) break;
+    }
+    await enviarLote();
+    // cards que vieram em JSON durante a passagem
+    const depois = await cartasDasRespostas(tabId);
+    if (depois.length > importacao.feitos + 5 && depois.length > importacao.viaJSON) { lote.push(...depois); importacao.viaJSON = depois.length; await enviarLote(); }
+    const r = { ...importacao };
+    avisar('Flashcards importados', `${r.novos} novos (${r.repetidos} já existiam). Estão na aba Flashcards do sistema.`);
+    return r;
+  } finally {
+    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+    importacao = null;
+  }
 }
 
 // ---------- gravação do vídeo (offscreen document + tabCapture) ----------
@@ -409,6 +689,20 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
         await chrome.storage.local.set({ aprendido });
         return { ok: true };
       }
+      case 'flashcards': return importarFlashcards(msg.tabId, Math.max(1, Math.min(5000, msg.maximo || 300)));
+      case 'statusFlashcards': return importacao ? { emAndamento: true, ...importacao } : { emAndamento: false };
+      case 'pararFlashcards': if (importacao) importacao.cancelar = true; return { ok: true };
+      case 'capturarAberto': {
+        // o que estiver aberto agora (visualizador de PDF) vai para o pendrive
+        await instalarEspiao(msg.tabId);
+        const pegos = await colherArquivos(msg.tabId, 0);
+        const urls = await noSite(msg.tabId, 'lerMateriais').then((r) => r.itens.filter((x) => x.url)).catch(() => []);
+        const itens = [...pegos.map((x, n) => ({ url: x.url, bytes: x.dataUrl, tipoMime: x.tipo, tipo: msg.tipoMaterial || tipoPorNome(x.nome || x.url), nome: x.nome || `${msg.tipoMaterial || 'Material'} - ${msg.meta?.titulo || 'aula'}${n ? ` (${n + 1})` : ''}` })), ...urls];
+        if (!itens.length) throw new Error('Nada aberto para capturar. Abra o material (Apresentação/Exercícios/Mapa) e clique de novo. Se o site já tinha carregado antes, feche e abra o material outra vez.');
+        return baixarTodos(msg.tabId, itens, msg.meta);
+      }
+      case 'hoje': return api('hoje');
+      case 'nota': return api('notas', { json: msg.nota });
       case 'gravar': return iniciarGravacao(msg);
       case 'parar': return pararGravacao();
       default: throw new Error('comando desconhecido');

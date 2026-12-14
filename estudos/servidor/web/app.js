@@ -1290,6 +1290,4 @@ setInterval(() => {
 window.addEventListener('storage', (e) => { if (e.key === CRONO_KEY) { crono = JSON.parse(e.newValue); desenharCrono(); } });
 desenharCrono(); atualizarHojeCrono(); carregarMaterias(); atualizarContadores(); setInterval(atualizarContadores, 60000);
 
-// ---------------- Início (fica no fim: todas as abas já registradas) ----------------
-verificar(); setInterval(verificar, 15000);
-navegar();
+// o início (verificar + navegar) fica no fim de novidades.js, que é carregado depois deste arquivo

@@ -136,6 +136,9 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 			}
 		}
 	}
+	if _, err := d.Exec(esquemaNovidades); err != nil {
+		return nil, err
+	}
 	if _, err := d.Exec(esquemaExtras); err != nil {
 		return nil, err
 	}

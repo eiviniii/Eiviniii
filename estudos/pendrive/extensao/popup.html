@@ -3,79 +3,180 @@
 <head>
 <meta charset="UTF-8">
 <style>
-  body { width: 380px; margin: 0; font: 14px/1.45 system-ui, "Segoe UI", sans-serif; color: #1d2433; background: #f4f6fb; }
-  header { background: #3b5bdb; color: #fff; padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; }
-  header b { font-size: 15px; } header a { color: #fff; font-size: 12px; }
-  #st { font-size: 12px; opacity: .9; }
-  section { background: #fff; margin: 8px; border-radius: 10px; padding: 10px 12px; border: 1px solid #e3e7f0; }
-  h3 { margin: 0 0 6px; font-size: 13px; color: #6b7489; text-transform: uppercase; letter-spacing: .03em; }
-  button { font: inherit; border: 1px solid #d5dbe8; background: #fff; border-radius: 8px; padding: 7px 10px; cursor: pointer; }
-  button:hover { border-color: #3b5bdb; } button.pri { background: #3b5bdb; color: #fff; border-color: #3b5bdb; } button.rec { background: #d6455d; color: #fff; border-color: #d6455d; }
-  button:disabled { opacity: .5; cursor: wait; }
-  .linha { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0; } .linha > * { flex: 1; }
-  select, input[type=text] { font: inherit; padding: 6px 8px; border: 1px solid #d5dbe8; border-radius: 8px; width: 100%; box-sizing: border-box; }
-  #saida { font-size: 13px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
-  .ok { color: #2b9a66; } .erro { color: #d6455d; } .dica { color: #6b7489; font-size: 12px; }
-  .item { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; padding: 3px 0; } .item select { width: 110px; flex: none; padding: 2px; font-size: 12px; }
-  label { font-size: 13px; }
+  :root { --pri: #4c6ef5; --pri2: #7048e8; --ok: #2b9a66; --erro: #e03131; --txt: #1b2134; --sub: #6b7489; --borda: #e6e9f2; --fundo: #f5f6fb; }
+  * { box-sizing: border-box; }
+  body { width: 400px; margin: 0; font: 13.5px/1.45 system-ui, "Segoe UI", Roboto, sans-serif; color: var(--txt); background: var(--fundo); }
+  header { background: linear-gradient(135deg, var(--pri), var(--pri2)); color: #fff; padding: 14px 16px 44px; position: relative; }
+  .topo { display: flex; justify-content: space-between; align-items: center; }
+  .logo { display: flex; gap: 10px; align-items: center; }
+  .logo .ic { width: 34px; height: 34px; border-radius: 10px; background: rgba(255,255,255,.18); display: grid; place-items: center; font-size: 18px; }
+  .logo b { font-size: 15px; display: block; } #st { font-size: 11.5px; opacity: .92; display: flex; align-items: center; gap: 5px; }
+  .ponto { width: 8px; height: 8px; border-radius: 50%; background: #ffd43b; display: inline-block; } .ponto.on { background: #69db7c; box-shadow: 0 0 0 3px rgba(105,219,124,.3); } .ponto.off { background: #ff8787; }
+  #abrir { color: #fff; text-decoration: none; font-size: 12px; background: rgba(255,255,255,.18); padding: 6px 10px; border-radius: 20px; }
+  #abrir:hover { background: rgba(255,255,255,.3); }
+  .hoje { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: -32px 12px 0; position: relative; }
+  .tile { background: #fff; border-radius: 12px; padding: 8px 6px; text-align: center; box-shadow: 0 4px 14px rgba(40,50,90,.10); cursor: pointer; text-decoration: none; color: inherit; transition: transform .12s; }
+  .tile:hover { transform: translateY(-2px); }
+  .tile .n { font-size: 17px; font-weight: 700; display: block; } .tile .r { font-size: 10.5px; color: var(--sub); }
+  .anel { --p: 0; width: 34px; height: 34px; border-radius: 50%; margin: 0 auto 2px; display: grid; place-items: center; font-size: 10px; font-weight: 700;
+    background: radial-gradient(#fff 58%, transparent 59%), conic-gradient(var(--ok) calc(var(--p) * 1%), #e9ecef 0); }
+  .evento { margin: 10px 12px 0; background: #fff8e1; border: 1px solid #ffe8a1; color: #8a6100; border-radius: 10px; padding: 7px 10px; font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .evento b { font-size: 16px; color: #e67700; }
+  nav { display: flex; margin: 12px 12px 0; background: #e9ecf5; border-radius: 10px; padding: 3px; }
+  nav button { flex: 1; border: 0; background: none; padding: 7px 4px; border-radius: 8px; font: inherit; font-weight: 600; color: var(--sub); cursor: pointer; }
+  nav button.ativo { background: #fff; color: var(--pri); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .aba { padding: 4px 0 8px; }
+  section { background: #fff; margin: 10px 12px; border-radius: 12px; padding: 12px; border: 1px solid var(--borda); }
+  h3 { margin: 0 0 8px; font-size: 12px; color: var(--sub); text-transform: uppercase; letter-spacing: .04em; display: flex; align-items: center; gap: 6px; }
+  button { font: inherit; border: 1px solid #d8ddea; background: #fff; border-radius: 9px; padding: 8px 10px; cursor: pointer; color: var(--txt); transition: .12s; }
+  button:hover { border-color: var(--pri); color: var(--pri); }
+  button.pri { background: linear-gradient(135deg, var(--pri), var(--pri2)); color: #fff; border: 0; font-weight: 600; }
+  button.pri:hover { filter: brightness(1.08); color: #fff; }
+  button.rec { background: var(--erro); color: #fff; border-color: var(--erro); }
+  button.grande { width: 100%; padding: 11px; font-size: 14px; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .linha { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0; } .linha > * { flex: 1; }
+  select, input[type=text], input[type=number], textarea { font: inherit; padding: 7px 9px; border: 1px solid #d8ddea; border-radius: 9px; width: 100%; background: #fff; color: var(--txt); }
+  textarea { resize: vertical; min-height: 54px; }
+  select:focus, input:focus, textarea:focus { outline: 2px solid rgba(76,110,245,.25); border-color: var(--pri); }
+  .aula { display: flex; gap: 10px; align-items: center; padding: 8px 10px; background: #f1f3ff; border-radius: 10px; margin-bottom: 8px; }
+  .aula .ic { font-size: 22px; } .aula b { display: block; } .aula span { font-size: 12px; color: var(--sub); }
+  #saida { font-size: 12.5px; max-height: 230px; overflow: auto; white-space: pre-wrap; }
+  #caixaSaida { border-left: 4px solid var(--pri); }
+  .ok { color: var(--ok); } .erro { color: var(--erro); } .dica { color: var(--sub); font-size: 11.5px; }
+  .item { display: flex; gap: 6px; align-items: center; font-size: 12.5px; padding: 5px 0; border-bottom: 1px dashed var(--borda); } .item select { width: 110px; flex: none; padding: 3px; font-size: 12px; }
+  .chave { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12.5px; margin: 6px 0; cursor: pointer; }
+  .chave input { display: none; }
+  .chave i { width: 34px; height: 20px; border-radius: 20px; background: #ced4da; position: relative; flex: none; transition: .15s; }
+  .chave i::after { content: ''; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: .15s; }
+  .chave input:checked + i { background: var(--ok); } .chave input:checked + i::after { left: 16px; }
+  .atalhos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .atalhos a { text-decoration: none; color: var(--txt); background: #f6f7fc; border-radius: 10px; padding: 9px 2px; text-align: center; font-size: 11px; border: 1px solid transparent; }
+  .atalhos a:hover { border-color: var(--pri); background: #fff; }
+  .atalhos a span { font-size: 20px; display: block; margin-bottom: 2px; }
+  .barra { height: 6px; background: #e9ecef; border-radius: 6px; overflow: hidden; margin: 6px 0; } .barra i { display: block; height: 100%; background: linear-gradient(90deg, var(--pri), var(--pri2)); width: 0; transition: width .3s; }
+  details summary { cursor: pointer; color: var(--sub); font-size: 12px; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<header><div><b>📚 Estudos Pendrive</b><div id="st">verificando pendrive…</div></div><a href="#" id="abrir">Abrir meus estudos ↗</a></header>
+<header>
+  <div class="topo">
+    <div class="logo"><div class="ic">📚</div><div><b>Estudos Pendrive</b><div id="st"><span class="ponto"></span> verificando…</div></div></div>
+    <a href="#" id="abrir">Abrir sistema ↗</a>
+  </div>
+</header>
 
 <div id="principal">
-  <section>
-    <h3>Painel</h3>
-    <div class="linha"><button class="pri" id="bPainel">📊 Capturar painel</button></div>
-    <label><input type="checkbox" id="auto"> Capturar automaticamente sempre que eu abrir este site</label>
-  </section>
+  <div class="hoje" id="hoje">
+    <a class="tile" data-ir="#/" title="Estudo de hoje"><div class="anel" id="anelHoje">0%</div><span class="r" id="tHoje">hoje</span></a>
+    <a class="tile" data-ir="#/revisoes" title="Revisões para hoje"><span class="n" id="tRev">–</span><span class="r">🔁 revisões</span></a>
+    <a class="tile" data-ir="#/flashcards" title="Flashcards para hoje"><span class="n" id="tCards">–</span><span class="r">🃏 cards</span></a>
+    <a class="tile" data-ir="#/questoes" title="Questões que você errou"><span class="n" id="tErr">–</span><span class="r">✍️ refazer</span></a>
+  </div>
+  <div class="evento" id="evento" hidden></div>
 
-  <section>
-    <h3>Cronograma do curso</h3>
-    <input type="text" id="nomeCurso" placeholder="Nome do curso (opcional — usa o título da página)">
-    <div class="linha"><button class="pri" id="bCrono">🗓️ Capturar cronograma</button></div>
-    <label><input type="checkbox" id="todas" checked> Passar por todas as semanas (na página do curso ele abre cada card sozinho — não mexa na aba até terminar)</label>
-  </section>
+  <nav>
+    <button data-aba="aula" class="ativo">🎬 Aula</button>
+    <button data-aba="curso">🗓️ Curso</button>
+    <button data-aba="mais">✨ Mais</button>
+  </nav>
 
-  <section>
-    <h3>Videoaula aberta</h3>
-    <div class="dica" id="infoAula">A matéria é lida da página da aula. Só escolha abaixo se quiser trocar.</div>
-    <div class="linha"><select id="materia"><option value="">Matéria (automática)</option></select></div>
-    <input type="text" id="novaMateria" placeholder="ou digite uma matéria" style="margin-top:4px">
-    <div class="linha" style="margin-top:6px"><button class="pri" id="bMat">📥 Baixar materiais desta aula</button></div>
-    <div class="linha"><button id="bProx">⏭️ Baixar esta e as próximas</button><input type="text" id="quantas" value="5" style="flex:.25;text-align:center"><span class="dica" style="flex:.35">aulas</span></div>
-    <div id="listaMat"></div>
-    <label><input type="checkbox" id="interceptar"> Mandar para o pendrive tudo que eu baixar nesta aula (30 min)</label>
-    <div class="linha" style="margin-top:6px">
-      <button id="bGravar">⏺ Gravar vídeo</button>
-      <select id="qualidade" style="flex:.6"><option value="baixa">480p (leve)</option><option value="media" selected>720p</option><option value="alta">1080p</option></select>
-    </div>
-    <div class="dica">Dê play e coloque o vídeo em <b>tela cheia</b> (assim grava só a aula). Deixe a aba aberta e clique em Parar no fim.</div>
-  </section>
+  <!-- ===== AULA ===== -->
+  <div class="aba" id="aba-aula">
+    <section>
+      <div class="aula"><div class="ic">📘</div><div><b id="infoTitulo">Abra uma videoaula</b><span id="infoAula">A matéria é lida da página da aula.</span></div></div>
+      <button class="pri grande" id="bMat">📥 Baixar materiais desta aula</button>
+      <div id="listaMat"></div>
+      <details style="margin-top:8px"><summary>Trocar matéria / mais opções</summary>
+        <div class="linha"><select id="materia"><option value="">Matéria (automática)</option></select></div>
+        <input type="text" id="novaMateria" placeholder="ou digite uma matéria">
+        <div class="linha"><button id="bProx">⏭️ Esta e as próximas</button><input type="number" id="quantas" value="5" min="1" max="60" style="flex:.35;text-align:center"><span class="dica" style="flex:.3">aulas</span></div>
+      </details>
+    </section>
 
-  <section>
-    <h3>Ensinar (se algo não for reconhecido)</h3>
-    <div class="linha">
-      <select id="campo">
-        <option value="tempo_hoje_min">Tempo de estudo de hoje</option>
-        <option value="tempo_total_min">Tempo total</option>
-        <option value="sequencia">Sequência (dias)</option>
-        <option value="questoes">Questões resolvidas</option>
-        <option value="acertos">Acertos</option>
-        <option value="erros">Erros</option>
-        <option value="secao_materias">Quadro de desempenho por matéria</option>
-        <option value="secao_topicos">Quadro de tópicos com mais erros</option>
-        <option value="card_aula">Uma aula do cronograma (card)</option>
-      </select>
-      <button id="bEnsinar" style="flex:none">🎯 Ensinar</button>
-    </div>
-    <div class="dica">Escolha o campo, clique em Ensinar e depois clique no número/quadro certo na página. <a href="#" id="esquecer">Esquecer o que aprendi neste site</a></div>
-    <div class="linha" style="margin-top:6px"><button id="bDiag">🩺 Gerar relatório desta página</button></div>
-    <div class="dica">Se algo não funcionar, gere o relatório nesta página e envie o arquivo (pasta dados\diagnostico do pendrive) para ajustar a leitura.</div>
-  </section>
+    <section>
+      <h3>📄 Material aberto na tela</h3>
+      <div class="dica">Não veio? Abra o PDF no site (Apresentação, Exercícios ou Mapa) e clique aqui: salvo o que está aberto.</div>
+      <div class="linha"><select id="tipoAberto" style="flex:.8"><option>Apresentação</option><option>Exercícios</option><option>Mapa mental</option><option>Outros</option></select><button id="bAberto">💾 Salvar o que está aberto</button></div>
+      <label class="chave"><span>Mandar para o pendrive tudo que eu baixar nesta aula (30 min)</span><input type="checkbox" id="interceptar"><i></i></label>
+    </section>
 
-  <section><h3>Resultado</h3><div id="saida" class="dica">—</div></section>
+    <section>
+      <h3>📝 Anotação rápida</h3>
+      <textarea id="notaTxt" placeholder="Uma ideia, artigo de lei, dúvida… vai para Anotações, ligada a esta aula"></textarea>
+      <div class="linha"><button id="bNota">Salvar anotação</button></div>
+    </section>
+
+    <section>
+      <h3>⏺ Gravar videoaula</h3>
+      <div class="linha">
+        <button id="bGravar">⏺ Gravar vídeo</button>
+        <select id="qualidade" style="flex:.6"><option value="baixa">480p (leve)</option><option value="media" selected>720p</option><option value="alta">1080p</option></select>
+      </div>
+      <div class="dica">Dê play, coloque em tela cheia e deixe a aba aberta. Clique em Parar no fim.</div>
+    </section>
+  </div>
+
+  <!-- ===== CURSO ===== -->
+  <div class="aba" id="aba-curso" hidden>
+    <section>
+      <h3>📊 Painel do Prodez</h3>
+      <button class="pri grande" id="bPainel">Capturar meu desempenho</button>
+      <label class="chave"><span>Capturar sozinho sempre que eu abrir este site</span><input type="checkbox" id="auto"><i></i></label>
+    </section>
+    <section>
+      <h3>🗓️ Cronograma do curso</h3>
+      <input type="text" id="nomeCurso" placeholder="Nome do curso (opcional)">
+      <div class="linha"><button class="pri" id="bCrono">Capturar cronograma</button></div>
+      <label class="chave"><span>Passar por todas as semanas (não mexa na aba até terminar)</span><input type="checkbox" id="todas" checked><i></i></label>
+    </section>
+    <section>
+      <h3>🃏 Flashcards do Prodez</h3>
+      <div class="dica">Abra a janela <b>Flashcards</b> do site e clique abaixo: leio cada card, vejo a resposta e crio no sistema com revisão espaçada.</div>
+      <div class="linha"><button class="pri" id="bFC">Importar flashcards</button><input type="number" id="fcMax" value="300" min="1" max="5000" style="flex:.35;text-align:center"><span class="dica" style="flex:.25">no máx.</span></div>
+      <div class="barra" id="fcBarra" hidden><i></i></div>
+    </section>
+  </div>
+
+  <!-- ===== MAIS ===== -->
+  <div class="aba" id="aba-mais" hidden>
+    <section>
+      <h3>🚀 Ir para</h3>
+      <div class="atalhos">
+        <a data-ir="#/"><span>🏠</span>Painel</a>
+        <a data-ir="#/revisoes"><span>🔁</span>Revisões</a>
+        <a data-ir="#/flashcards"><span>🃏</span>Cards</a>
+        <a data-ir="#/questoes"><span>✍️</span>Questões</a>
+        <a data-ir="#/simulado"><span>🧪</span>Simulado</a>
+        <a data-ir="#/edital"><span>📋</span>Edital</a>
+        <a data-ir="#/estatisticas"><span>📈</span>Evolução</a>
+        <a data-ir="#/ia"><span>🤖</span>Professor IA</a>
+      </div>
+    </section>
+    <section>
+      <h3>🎯 Ensinar (se algo não for reconhecido)</h3>
+      <div class="linha">
+        <select id="campo">
+          <option value="tempo_hoje_min">Tempo de estudo de hoje</option>
+          <option value="tempo_total_min">Tempo total</option>
+          <option value="sequencia">Sequência (dias)</option>
+          <option value="questoes">Questões resolvidas</option>
+          <option value="acertos">Acertos</option>
+          <option value="erros">Erros</option>
+          <option value="secao_materias">Quadro de desempenho por matéria</option>
+          <option value="secao_topicos">Quadro de tópicos com mais erros</option>
+          <option value="card_aula">Uma aula do cronograma (card)</option>
+        </select>
+        <button id="bEnsinar" style="flex:none">Ensinar</button>
+      </div>
+      <div class="dica">Escolha o campo, clique em Ensinar e depois no número/quadro certo da página. <a href="#" id="esquecer">Esquecer o que aprendi aqui</a></div>
+      <div class="linha"><button id="bDiag">🩺 Gerar relatório desta página</button></div>
+      <div class="dica">Se algo não funcionar, gere o relatório (pasta dados\diagnostico do pendrive) e envie para ajustar a leitura.</div>
+    </section>
+  </div>
+
+  <section id="caixaSaida" hidden><h3>Resultado</h3><div id="saida" class="dica">—</div></section>
 </div>
 
 <div id="opcoes" hidden>

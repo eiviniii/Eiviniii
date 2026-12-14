@@ -144,5 +144,42 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 (fica vermelho ao passar da meta - Configuracoes). Ao fim
                 mostra tempo total e medio; o tempo entra no Painel.
 
+----------------------------------------------------------
+9) NOVIDADES DA VERSAO 1.4
+----------------------------------------------------------
+PDFS DAS AULAS  A extensao agora guarda o PROPRIO ARQUIVO que o site
+                carrega no visualizador (nao so o link). Clique em
+                "Baixar materiais desta aula". Se ainda faltar algo,
+                abra o material no site e clique em "Salvar o que esta
+                aberto" (aba Aula da extensao). Tudo vai para
+                dados\materias\<materia>\<tipo> no pendrive.
+                IMPORTANTE: depois de atualizar, va em
+                chrome://extensions (ou opera://extensions) e clique no
+                botao de recarregar da extensao.
+FLASHCARDS .... Abra a janela "Flashcards" do Prodez e, na extensao,
+                aba Curso -> "Importar flashcards". Ela le cada card, ve
+                a resposta e cria no sistema com revisao espacada.
+                Escolha o maximo (ex.: 300 por vez); pode parar quando
+                quiser e importar de novo (nao duplica).
+APAGAR ........ Materias: passe o mouse no cartao (lapis = renomear ou
+                juntar duas, lixeira = apagar; pede o nome para
+                confirmar). Cursos: lixeira no cartao. Aulas: abra a aula
+                -> Editar ou Excluir aula.
+EDITAL ........ Painel visual: contagem regressiva para a prova, linha
+                do tempo, vagas, pesos das materias (grafico), etapas,
+                TAF por sexo, "Nao perca" e conteudo programatico com
+                caixinhas para marcar o que ja estudou.
+GOOGLE AGENDA . No edital: "Todas para o Google Agenda" baixa um
+                arquivo .ics. No Google Agenda: Configuracoes ->
+                Importar e exportar -> Importar -> escolha o arquivo.
+                Ou clique no "+" de cada data. Aba AGENDA: escolha
+                edital, aulas do plano e lembrete. Importar de novo nao
+                duplica.
+SIMULADO ...... Questoes misturadas, com tempo e nota. "No formato do
+                edital" usa a proporcao de questoes de cada materia da
+                prova. Opcao Cebraspe (uma errada anula uma certa).
+EVOLUCAO ...... Mapa de constancia do ano, tempo e acerto por materia,
+                acerto por semana, nivel/XP e conquistas.
+
 BACKUP: Configuracoes -> "Backup" baixa um .zip com tudo. Guarde no
 computador ou na nuvem de vez em quando.

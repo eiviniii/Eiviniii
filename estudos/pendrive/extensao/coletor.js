@@ -531,40 +531,58 @@
     fechar?.click();
   }
 
+  const bytesMain = () => +(document.documentElement.dataset.estudosBytes || 0);
+
   async function lerMateriais(opc = {}) {
-    const area = areaMateriais();
+    let area = areaMateriais();
     const itens = lerLinks(area);
     const aula = dadosDaAula();
+    const janelas = [];
     if (opc.clicar) {
-      for (const g of gatilhosMateriais(area)) {
+      let gats = gatilhosMateriais(area);
+      // "Materiais complementares" fechado (sanfona): abre para aparecerem Apresentação / Exercícios
+      if (area && !gats.some((g) => g.tipo !== 'Mapa mental')) {
+        const cab = [...area.querySelectorAll('button,[role=button],summary,[aria-expanded],h2,h3,h4,div')].find((e) => /materia(l|is)\s*complementar/i.test(txt(e)) && txt(e).length < 60);
+        if (cab) { cab.click(); await espera(900); area = areaMateriais(); gats = gatilhosMateriais(area); lerLinks(area).forEach((x) => { if (!itens.some((y) => y.url === x.url)) itens.push(x); }); }
+      }
+      for (const [k, g] of gats.entries()) {
         performance.setResourceTimingBufferSize?.(5000);
         const antesRec = recursos().length;
         const antesMain = totalMain();
+        const antesBytes = bytesMain();
         const antesViz = new Set(urlsNoVisualizador());
+        const t0 = Date.now();
         document.documentElement.dataset.estudosCaptura = '1';
         g.el.click();
         let achadas = [];
-        for (let t = 0; t < 16 && !achadas.length; t++) {
+        let bytes = false;
+        for (let t = 0; t < 20 && !achadas.length && !bytes; t++) {
           await espera(500);
+          bytes = bytesMain() > antesBytes;
           const novas = [...novosMain(antesMain),
             ...urlsNoVisualizador().filter((u) => !antesViz.has(u)),
             ...recursos().slice(antesRec)];
-          achadas = [...new Set(novas)].filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u) && u !== location.href);
-          // espera mais um pouco: um mapa pode ter várias páginas/imagens
-          if (achadas.length) { await espera(1200); achadas = [...new Set([...achadas, ...recursos().slice(antesRec).filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u))])]; }
+          achadas = [...new Set(novas)].filter((u) => (RE_URL_ARQUIVO.test(u) || /^blob:/.test(u)) && !RE_URL_LIXO.test(u) && u !== location.href);
         }
+        // espera mais: o PDF termina de baixar depois do visualizador abrir / mapa pode ter várias imagens
+        await espera(achadas.length || bytes ? 2000 : 1500);
+        achadas = [...new Set([...achadas, ...recursos().slice(antesRec).filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u))])].filter((u) => !/^blob:/.test(u));
         delete document.documentElement.dataset.estudosCaptura;
-        const pdfs = achadas.filter((u) => /\.pdf(\?|#|$)|pdf/i.test(u));
+        janelas.push({ k, tipo: g.tipo, nome: g.nome, t0, t1: Date.now() });
+        const pdfs = achadas.filter((u) => /pdf/i.test(u));
         const escolhidas = pdfs.length ? pdfs.slice(0, 3) : achadas.slice(0, 30);
-        escolhidas.forEach((u, k) => {
+        escolhidas.forEach((u, n) => {
           if (itens.some((x) => x.url === u)) return;
-          itens.push({ url: u, tipo: g.tipo, nome: `${g.tipo} - ${aula.titulo}${escolhidas.length > 1 ? ` (${k + 1})` : ''}` });
+          itens.push({ url: u, tipo: g.tipo, janela: k, nome: `${g.tipo} - ${aula.titulo}${escolhidas.length > 1 ? ` (${n + 1})` : ''}` });
         });
-        if (!escolhidas.length) itens.push({ url: '', tipo: g.tipo, nome: g.nome, falhou: true });
-        if (g.tipo === 'Mapa mental' || document.querySelector('[role=dialog],.modal.show,.modal-open')) { fecharVisualizador(); await espera(700); }
+        // o site tentou abrir outra aba/página (visualizador): guardamos o endereço para abrir escondido depois
+        const paginas = escolhidas.length || bytes ? [] : [...new Set(novosMain(antesMain))].filter((u) => /^https?:/.test(u) && !RE_URL_LIXO.test(u) && u !== location.href);
+        paginas.slice(0, 2).forEach((u) => itens.push({ url: u, tipo: g.tipo, janela: k, pagina: true, nome: `${g.tipo} - ${aula.titulo}` }));
+        if (!escolhidas.length && !paginas.length) itens.push({ url: '', tipo: g.tipo, nome: g.nome, falhou: true, janela: k });
+        if (g.tipo === 'Mapa mental' || document.querySelector('[role=dialog],.modal.show,.modal-open,[aria-modal=true]')) { fecharVisualizador(); await espera(700); }
       }
     }
-    return { itens, titulo: aula.titulo, materia: aula.materia, aula_url: location.href, curso_url: cursoBase(), achouArea: !!area };
+    return { itens, janelas, titulo: aula.titulo, materia: aula.materia, aula_url: location.href, curso_url: cursoBase(), achouArea: !!area };
   }
 
   function clicarProximaAula() {
@@ -630,5 +648,91 @@
     return { dataUrl, tipo: r.headers.get('content-type') || '', disp: r.headers.get('content-disposition') || '', final: r.url };
   }
 
-  window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui };
+
+  // ---------- flashcards da própria plataforma (janela "Flashcards" do Prodez) ----------
+  const RE_VER = /^(ver|mostrar|exibir)\s+(a\s+)?resposta|^virar(\s+card)?$|^revelar/i;
+  const RE_CONT = /^\s*\d+\s*\/\s*\d+\s*$/;
+  function modalFlashcard() {
+    const botoes = [...document.querySelectorAll('button,[role=button],a')].filter(visivel);
+    const ver = botoes.find((x) => RE_VER.test(txt(x).trim()));
+    let m = ver || [...document.querySelectorAll('[role=dialog],[aria-modal=true],.modal')].filter(visivel).find((d) => linhas(d).some((l) => RE_CONT.test(l)));
+    if (!m) return null;
+    while (m.parentElement && m.parentElement !== document.body) {
+      if (m.matches('[role=dialog],[aria-modal=true],.modal-content') || (linhas(m).some((l) => RE_CONT.test(l)) && linhas(m).length >= 3)) break;
+      m = m.parentElement;
+    }
+    return { m, ver };
+  }
+  function opcoesFlashcard(m) {
+    const vistos = new Set();
+    const out = [];
+    for (const i of m.querySelectorAll('input[type=radio],input[type=checkbox],[role=radio],[role=option]')) {
+      const c = i.closest('label,li,[role=radio],[role=option]') || i.parentElement;
+      if (!c || vistos.has(c)) continue;
+      vistos.add(c);
+      const t = txt(c).replace(/\s+/g, ' ').trim();
+      if (t) out.push({ el: c, input: i, texto: t });
+    }
+    return out;
+  }
+  function pareceCorreta(el) {
+    for (let e = el, n = 0; e && n < 3; e = e.parentElement, n++) {
+      const cls = [e.className?.baseVal ?? e.className, e.getAttribute('data-state'), e.getAttribute('aria-label')].join(' ');
+      if (/correct|corret|certa|acert|success|right|green|verde/i.test(cls) && !/incorrect|incorret|errad|wrong|danger|error/i.test(cls)) return true;
+      const st = getComputedStyle(e);
+      for (const cor of [st.backgroundColor, st.borderColor, st.color]) {
+        const m = cor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (m && +m[2] > +m[1] + 50 && +m[2] > +m[3] + 20 && +m[2] > 100) return true;
+      }
+    }
+    return /[✓✔]/.test(txt(el));
+  }
+  function textoBotoes(m) { return new Set([...m.querySelectorAll('button,[role=button]')].map((b) => txt(b).trim()).filter(Boolean)); }
+  async function lerFlashcard() {
+    const mf = modalFlashcard();
+    if (!mf) return null;
+    const { m } = mf;
+    const ls = linhas(m).map((l) => l.trim()).filter(Boolean);
+    const cont = ls.find((l) => RE_CONT.test(l)) || '';
+    const [pos, total] = cont ? cont.split('/').map((n) => +n) : [0, 0];
+    const ops = opcoesFlashcard(m);
+    const btn = textoBotoes(m);
+    const assunto = ls.find((l) => l.length > 4 && l.length < 160 && l === l.toUpperCase() && /[A-ZÁ-Ú]{3}/.test(l) && !btn.has(l)) || '';
+    const opTxt = new Set(ops.flatMap((o) => linhas(o.el).map((l) => l.trim())));
+    const pergunta = ls.filter((l) => l !== assunto && l !== cont && !btn.has(l) && !opTxt.has(l) && !/^[×✕x]$/i.test(l)).join('\n');
+    const antes = new Set(ls);
+    // vira o card
+    if (mf.ver) { mf.ver.click(); await espera(800); }
+    const m2 = modalFlashcard()?.m || m;
+    const novas = linhas(m2).map((l) => l.trim()).filter((l) => l && !antes.has(l) && !RE_VER.test(l) && !RE_CONT.test(l));
+    const ops2 = opcoesFlashcard(m2);
+    const certas = ops2.filter((o) => pareceCorreta(o.el)).map((o) => o.texto);
+    // separa o assunto (MAIÚSCULAS) da matéria: "DIREITO CONSTITUCIONAL - PODER JUDICIÁRIO" → matéria "Direito Constitucional"
+    const cap = (t) => t.toLowerCase().replace(/(^|\s)(\p{L})/gu, (a, b, c) => b + c.toUpperCase()).replace(/\b(De|Da|Do|Das|Dos|E|Em|A|O)\b/g, (x) => x.toLowerCase());
+    const materia = assunto ? cap(assunto.split(/\s+[-–—|:]\s+/)[0]).slice(0, 80) : '';
+    const topico = assunto.includes(' - ') ? assunto.split(/\s+[-–—]\s+/).slice(1).join(' - ') : '';
+    return { pos, total, assunto, materia, topico, pergunta, opcoes: ops.map((o) => o.texto), certas, resposta: novas.join('\n') };
+  }
+  async function proximoFlashcard() {
+    const mf = modalFlashcard();
+    if (!mf) return false;
+    const { m } = mf;
+    const antes = txt(m);
+    const bs = [...m.querySelectorAll('button,[role=button],a')].filter(visivel);
+    const rot = (b) => [txt(b), b.getAttribute('aria-label'), b.title].join(' ');
+    let prox = bs.find((b) => /pr[oó]xim|next|avan[cç]|seguinte/i.test(rot(b)) && !/anterior|prev/i.test(rot(b)))
+      || bs.find((b) => /^[→›>»⟶➜➔]$/.test(txt(b).trim()));
+    if (!prox) {
+      // botão só com ícone (seta), que não é o "Ver resposta" nem o fechar: o mais à direita
+      const icones = bs.filter((b) => !txt(b).trim() && !/fechar|close/i.test(rot(b) + (b.className?.baseVal ?? b.className)) && !RE_VER.test(txt(b)));
+      icones.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+      prox = icones.find((b) => b.getBoundingClientRect().top > m.getBoundingClientRect().top + 30) || icones[0];
+    }
+    if (!prox) return false;
+    prox.click();
+    for (let i = 0; i < 25; i++) { await espera(250); const mm = modalFlashcard()?.m; if (mm && txt(mm) !== antes) { await espera(300); return true; } }
+    return false;
+  }
+
+  window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui, lerFlashcard, proximoFlashcard };
 })();

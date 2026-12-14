@@ -6,7 +6,7 @@ const enviar = (msg) => new Promise((ok, falha) => chrome.runtime.sendMessage({ 
   if (chrome.runtime.lastError) return falha(new Error(chrome.runtime.lastError.message));
   r?.ok ? ok(r.r) : falha(new Error(r?.erro || 'falhou'));
 }));
-const mostrar = (html, cls = '') => { saida.className = cls; saida.innerHTML = html; };
+const mostrar = (html, cls = '') => { $('#caixaSaida').hidden = false; saida.className = cls; saida.innerHTML = html; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmtMin = (m) => m == null ? '—' : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
 
@@ -31,8 +31,13 @@ async function iniciar() {
   enviar({ tipo: 'status' }).then((st) => { if (st?.endereco) servidorURL = st.endereco; }).catch(() => {});
   $('#abrir').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL }); };
 
-  try { await enviar({ tipo: 'status' }); $('#st').textContent = '🟢 pendrive conectado'; }
-  catch { $('#st').textContent = '🔴 servidor desligado — rode INICIAR-ESTUDOS'; }
+  try { await enviar({ tipo: 'status' }); $('#st').innerHTML = '<span class="ponto on"></span> pendrive conectado'; carregarHoje(); }
+  catch { $('#st').innerHTML = '<span class="ponto off"></span> desligado — rode INICIAR-ESTUDOS'; }
+  document.querySelectorAll('[data-ir]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL + '/' + a.dataset.ir }); }; });
+  document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => trocarAba(b.dataset.aba); });
+  const { abaPopup } = await chrome.storage.local.get('abaPopup');
+  if (abaPopup) trocarAba(abaPopup);
+  enviar({ tipo: 'statusFlashcards' }).then((st) => { if (st?.emAndamento) mostrarImportando(st); }).catch(() => {});
 
   const host = aba?.url?.startsWith('http') ? new URL(aba.url).hostname : '';
   const { auto = {} } = await chrome.storage.local.get('auto');
@@ -58,17 +63,18 @@ async function carregarMateriais(mostrarLista = true) {
   const opcoes = [...new Set((r.materias || []).filter(Boolean))];
   sel.innerHTML = '<option value="">Matéria (automática)</option>' + opcoes.map((m) => `<option>${esc(m)}</option>`).join('');
   const mat = r.materia || r.aula?.materia;
-  if (r.titulo) $('#infoAula').innerHTML = `📘 <b>${esc(mat || 'matéria?')}</b> — ${esc(r.titulo)}${r.aula?.encontrada ? ` · Semana ${r.aula.semana} do cronograma` : ''}`;
+  if (r.titulo) { $('#infoTitulo').textContent = r.titulo; $('#infoAula').textContent = `${mat || 'matéria?'}${r.aula?.encontrada ? ` · Semana ${r.aula.semana} do cronograma` : ''}`; }
   if (!mostrarLista) return r;
   const tipos = ['Apresentação', 'Exercícios', 'Mapa mental', 'Outros'];
+  const icone = (it) => it.bytes ? '💾' : it.pagina ? '🌐' : '🔗';
   const falhas = r.itens.filter((it) => it.falhou);
   const bons = r.itens.map((it, i) => [it, i]).filter(([it]) => !it.falhou);
   $('#listaMat').innerHTML = (bons.length ? bons.map(([it, i]) => `<div class="item"><input type="checkbox" data-i="${i}" ${it.tipo !== 'Outros' ? 'checked' : ''}>
-    <span style="flex:1">${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') : '') +
-    (falhas.length ? `<div class="dica erro">Não achei o arquivo de: ${falhas.map((f) => esc(f.nome)).join(', ')}. Marque a opção abaixo e clique no botão de download (⬇) do visualizador do site.</div>` : '') +
+    <span style="flex:1" title="${it.bytes ? 'arquivo já capturado' : it.pagina ? 'abre o visualizador escondido e pega o arquivo' : 'link do arquivo'}">${icone(it)} ${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') : '') +
+    (falhas.length ? `<div class="dica erro">Não achei o arquivo de: ${falhas.map((f) => esc(f.nome)).join(', ')}. Abra o material no site e use “💾 Salvar o que está aberto” abaixo.</div>` : '') +
     (bons.length ? '<div class="linha"><button class="pri" id="bConfirma">Baixar selecionados para o pendrive</button></div>' : '');
   if (!bons.length && !falhas.length) $('#listaMat').innerHTML +=
-    '<div class="dica">Não achei links de materiais nesta página. Abra a aba "Materiais complementares" da aula e tente de novo, ou marque "Mandar para o pendrive tudo que eu baixar" e clique nos botões de download do site.</div>';
+    '<div class="dica">Não achei materiais nesta página. Abra o material no site e use “💾 Salvar o que está aberto”.</div>';
   const b = $('#bConfirma');
   if (b) b.onclick = () => ocupado(b, baixarSelecionados);
   return r;
@@ -181,5 +187,67 @@ $('#esquecer').onclick = async (e) => {
   await enviar({ tipo: 'esquecer', host: new URL(aba.url).hostname });
   mostrar('Esqueci os campos ensinados deste site.');
 };
+
+// ===== novidades =====
+function trocarAba(nome) {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('ativo', b.dataset.aba === nome));
+  document.querySelectorAll('.aba').forEach((a) => { a.hidden = a.id !== 'aba-' + nome; });
+  chrome.storage.local.set({ abaPopup: nome });
+}
+
+async function carregarHoje() {
+  try {
+    const h = await enviar({ tipo: 'hoje' });
+    const pct = h.meta ? Math.min(100, Math.round(100 * h.minutos / h.meta)) : 0;
+    $('#anelHoje').style.setProperty('--p', pct);
+    $('#anelHoje').textContent = h.meta ? pct + '%' : fmtMin(h.minutos);
+    $('#tHoje').textContent = h.meta ? `${fmtMin(h.minutos)} de ${fmtMin(h.meta)}` : 'estudo hoje';
+    $('#tRev').textContent = h.revisoes + (h.sugestoes || 0);
+    $('#tCards').textContent = h.flashcards;
+    $('#tErr').textContent = h.questoes_erradas;
+    const ev = (h.eventos || [])[0];
+    if (ev?.data) {
+      const dias = Math.round((new Date(ev.data + 'T12:00') - new Date()) / 864e5);
+      $('#evento').hidden = false;
+      $('#evento').innerHTML = `<b>${dias <= 0 ? 'HOJE' : dias + 'd'}</b><span>📅 ${esc(ev.evento)} — ${esc(ev.concurso || '')} (${ev.data.split('-').reverse().join('/')})</span>`;
+    }
+  } catch { /* sem servidor */ }
+}
+
+$('#bAberto').onclick = () => ocupado($('#bAberto'), async () => {
+  mostrar('Procurando o arquivo aberto na página…');
+  const meta = metaAula();
+  const res = await enviar({ tipo: 'capturarAberto', tipoMaterial: $('#tipoAberto').value, meta });
+  mostrar(res.map((x) => x.ok ? `<span class="ok">✔ ${esc(x.nome)}${x.duplicado ? ' (já estava salvo)' : ''}</span>` : `<span class="erro">✘ ${esc(x.nome)}: ${esc(x.erro)}</span>`).join('\n'));
+});
+
+$('#bNota').onclick = () => ocupado($('#bNota'), async () => {
+  const texto = $('#notaTxt').value.trim();
+  if (!texto) throw new Error('Escreva a anotação.');
+  const meta = metaAula();
+  await enviar({ tipo: 'nota', nota: { titulo: meta.titulo || 'Anotação rápida', materia: meta.materia, texto: texto + (aba?.url ? `\n\n[Aula](${aba.url})` : '') } });
+  $('#notaTxt').value = '';
+  mostrar('<span class="ok">✔ Anotação salva em Anotações.</span>');
+});
+
+function mostrarImportando(st) {
+  $('#fcBarra').hidden = false;
+  $('#fcBarra i').style.width = st.total ? Math.min(100, 100 * st.feitos / Math.min(st.total, +$('#fcMax').value || st.total)) + '%' : '30%';
+  mostrar(`⏳ Importando flashcards: ${st.feitos}${st.total ? ' de ' + st.total : ''} lidos, ${st.novos} novos.\nNão mexa na aba. Pode fechar esta janelinha.\n<button id="bPararFC">⏹ Parar</button>`);
+  $('#bPararFC').onclick = () => enviar({ tipo: 'pararFlashcards' });
+  clearTimeout(mostrarImportando.t);
+  mostrarImportando.t = setTimeout(() => enviar({ tipo: 'statusFlashcards' }).then((s) => s?.emAndamento && mostrarImportando(s)).catch(() => {}), 1500);
+}
+
+$('#bFC').onclick = () => ocupado($('#bFC'), async () => {
+  const st = await enviar({ tipo: 'statusFlashcards' }).catch(() => null);
+  if (st?.emAndamento) return mostrarImportando(st);
+  mostrarImportando({ feitos: 0, novos: 0, total: 0 });
+  const r = await enviar({ tipo: 'flashcards', maximo: +$('#fcMax').value || 300 });
+  clearTimeout(mostrarImportando.t);
+  $('#fcBarra i').style.width = '100%';
+  mostrar(`<b class="ok">✔ ${r.novos} flashcards novos</b> (${r.repetidos} já existiam, ${r.feitos} lidos${r.viaJSON ? `, ${r.viaJSON} pela lista do site` : ''}).\nEstão em Flashcards, com revisão espaçada.`);
+  carregarHoje();
+});
 
 iniciar();
