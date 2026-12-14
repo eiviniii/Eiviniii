@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estudos Pendrive</title>
+<link rel="stylesheet" href="estilo.css">
+</head>
+<body>
+<aside id="menu">
+  <div class="logo">📚 <b>Estudos</b><small>Pendrive</small></div>
+  <nav>
+    <a href="#/painel" data-r="painel">📊 Painel</a>
+    <a href="#/cursos" data-r="cursos">🎓 Cursos</a>
+    <a href="#/materias" data-r="materias">📁 Matérias</a>
+    <a href="#/busca" data-r="busca">🔎 Pesquisar</a>
+    <a href="#/diario" data-r="diario">📅 Diário</a>
+    <a href="#/videos" data-r="videos">🎬 Vídeos</a>
+    <a href="#/ia" data-r="ia">🤖 Professor IA</a>
+    <a href="#/config" data-r="config">⚙️ Configurações</a>
+  </nav>
+  <div id="status" class="status">conectando…</div>
+</aside>
+<main id="app"></main>
+<div id="modal" class="modal" hidden><div class="modal-box"><button class="fechar" onclick="fecharModal()">✕</button><div id="modal-corpo"></div></div></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,122 @@
+package main
+
+import (
+	"database/sql"
+
+	_ "modernc.org/sqlite"
+)
+
+const esquema = `
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+
+CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT);
+
+-- uma linha por dia: a última leitura do painel da plataforma naquele dia
+CREATE TABLE IF NOT EXISTS painel (
+  data TEXT PRIMARY KEY,
+  tempo_hoje_min INTEGER, tempo_total_min INTEGER, sequencia INTEGER,
+  questoes INTEGER, acertos INTEGER, erros INTEGER,
+  capturado_em TEXT
+);
+CREATE TABLE IF NOT EXISTS desempenho_materia (
+  data TEXT, materia TEXT, percentual REAL, acertos INTEGER, erros INTEGER,
+  PRIMARY KEY (data, materia)
+);
+CREATE TABLE IF NOT EXISTS topicos_erro (
+  data TEXT, materia TEXT, topico TEXT, erros INTEGER, percentual REAL,
+  PRIMARY KEY (data, materia, topico)
+);
+
+CREATE TABLE IF NOT EXISTS cursos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nome TEXT NOT NULL, url TEXT UNIQUE, criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS aulas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  curso_id INTEGER REFERENCES cursos(id) ON DELETE CASCADE,
+  semana INTEGER, dia TEXT, ordem INTEGER,
+  materia TEXT, professor TEXT, titulo TEXT, url TEXT,
+  estudada_em TEXT,
+  UNIQUE (curso_id, semana, dia, titulo)
+);
+CREATE INDEX IF NOT EXISTS aulas_url ON aulas(url);
+
+CREATE TABLE IF NOT EXISTS arquivos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  aula_id INTEGER REFERENCES aulas(id) ON DELETE SET NULL,
+  materia TEXT, tipo TEXT, nome TEXT, caminho TEXT, origem_url TEXT,
+  sha256 TEXT UNIQUE, tamanho INTEGER,
+  criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS arquivos_fts USING fts5(
+  nome, materia, texto, tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE TABLE IF NOT EXISTS videos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  aula_id INTEGER REFERENCES aulas(id) ON DELETE SET NULL,
+  materia TEXT, titulo TEXT, caminho TEXT, tamanho INTEGER DEFAULT 0,
+  finalizado INTEGER DEFAULT 0,
+  criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS anotacoes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  aula_id INTEGER REFERENCES aulas(id) ON DELETE CASCADE,
+  texto TEXT, criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+`
+
+func abrirBanco(caminho string) (*sql.DB, error) {
+	d, err := sql.Open("sqlite", caminho+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	d.SetMaxOpenConns(1) // pendrive: uma conexão evita travas e é rápido o suficiente
+	if _, err := d.Exec(esquema); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func getConfig(chave string) string {
+	var v string
+	_ = db.QueryRow(`SELECT valor FROM config WHERE chave=?`, chave).Scan(&v)
+	return v
+}
+
+func setConfig(chave, valor string) error {
+	_, err := db.Exec(`INSERT INTO config(chave,valor) VALUES(?,?) ON CONFLICT(chave) DO UPDATE SET valor=excluded.valor`, chave, valor)
+	return err
+}
+
+// linhas converte um *sql.Rows em []map para responder JSON sem structs para cada consulta.
+func linhas(rows *sql.Rows, err error) ([]map[string]any, error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols, _ := rows.Columns()
+	out := []map[string]any{}
+	for rows.Next() {
+		vals := make([]any, len(cols))
+		ptrs := make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			return nil, err
+		}
+		m := make(map[string]any, len(cols))
+		for i, c := range cols {
+			if b, ok := vals[i].([]byte); ok {
+				m[c] = string(b)
+			} else {
+				m[c] = vals[i]
+			}
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

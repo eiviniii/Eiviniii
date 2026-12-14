@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Estudos Pendrive — Coletor",
+  "version": "1.0.0",
+  "description": "Lê painel, cronograma e materiais da sua plataforma de estudos e salva tudo no seu pendrive.",
+  "permissions": ["storage", "scripting", "activeTab", "tabs", "tabCapture", "offscreen", "downloads", "notifications"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Estudos Pendrive", "default_icon": { "16": "icones/16.png", "32": "icones/32.png", "48": "icones/48.png", "128": "icones/128.png" } },
+  "icons": { "16": "icones/16.png", "32": "icones/32.png", "48": "icones/48.png", "128": "icones/128.png" },
+  "options_page": "popup.html#opcoes"
+}

@@ -1,0 +1,83 @@
+==========================================================
+  ESTUDOS PENDRIVE  -  seu sistema de estudos portatil
+==========================================================
+
+COPIE ESTA PASTA INTEIRA PARA O PENDRIVE (pode ser na raiz ou numa subpasta).
+Tudo o que o sistema salva fica em  dados\  aqui dentro.
+
+----------------------------------------------------------
+1) LIGAR O SISTEMA
+----------------------------------------------------------
+- Duplo clique em  INICIAR-ESTUDOS.bat
+- O navegador abre em http://localhost:8765  (seu painel de estudos)
+- Antes de tirar o pendrive: duplo clique em  PARAR-ESTUDOS.bat
+
+Quer que abra SOZINHO quando conectar o pendrive?
+- Rode ATIVAR-INICIO-AUTOMATICO.bat  (uma vez em cada computador)
+  (O Windows nao permite isso direto do pendrive por seguranca; este
+   arquivo instala um "vigia" leve que detecta o pendrive.)
+
+Se o Windows mostrar "O Windows protegeu o computador":
+  clique em "Mais informacoes" -> "Executar assim mesmo".
+
+----------------------------------------------------------
+2) INSTALAR A EXTENSAO (uma vez em cada navegador)
+----------------------------------------------------------
+- Rode INSTALAR-EXTENSAO.bat  (copia a extensao para o computador)
+- CHROME: abra chrome://extensions
+  OPERA:  abra opera://extensions
+- Ligue "Modo do desenvolvedor"
+- Clique "Carregar sem compactacao" e escolha a pasta que foi aberta
+- Fixe o icone azul do livro na barra do navegador
+
+----------------------------------------------------------
+3) USAR NO DIA A DIA (Pro 10 Concursos)
+----------------------------------------------------------
+PAINEL ........ Na tela inicial da plataforma, clique no icone da
+                extensao -> "Capturar painel" (tempo de hoje, total,
+                sequencia, questoes, acertos, erros, % por materia e
+                topicos com mais erro). Marque "Capturar automaticamente"
+                e ele faz isso sozinho toda vez que voce abrir o site.
+
+CRONOGRAMA .... Abra o curso -> cronograma -> "Capturar cronograma".
+                Com "Clicar em todas as semanas" marcado, ele passa por
+                Semana 1, 2, 3... e separa por dia, materia, aula e
+                professor.
+
+MATERIAIS ..... Abra a videoaula -> "Baixar materiais". Confira a lista
+                (apresentacao, exercicios, mapa mental) e confirme.
+                Os arquivos vao para:
+                dados\materias\<Materia>\Semana NN\<Tipo>\
+                Se o site usa botoes estranhos de download, marque
+                "Mandar para o pendrive tudo que eu baixar nesta aula" e
+                clique nos botoes de download do proprio site.
+
+VIDEO OFFLINE . Na videoaula -> "Gravar video" e de play. Pode usar
+                outras abas. Clique em "Parar" no fim. O video fica em
+                dados\videos\<Materia>\ e abre na aba Videos do sistema.
+                Se sair tela preta, a plataforma bloqueia gravacao (DRM).
+                Use para estudo pessoal, respeitando os termos do curso.
+
+ENSINAR ....... Se a extensao nao achar algum numero ou o cronograma,
+                escolha o campo em "Ensinar", clique em Ensinar e clique
+                no lugar certo da pagina. Ela lembra para sempre.
+
+----------------------------------------------------------
+4) PROFESSOR IA (Gemini, gratis)
+----------------------------------------------------------
+- Pegue uma chave em https://aistudio.google.com/apikey
+- No sistema: Configuracoes -> cole a chave -> Salvar
+- Na aba "Professor IA" pergunte o que quiser. Ele usa os seus PDFs
+  do pendrive como base. Em qualquer arquivo, o botao do robo abre
+  uma conversa sobre aquele arquivo.
+  (A IA precisa de internet; todo o resto funciona offline.)
+
+----------------------------------------------------------
+5) PESQUISAR
+----------------------------------------------------------
+- "Pesquisar": procura DENTRO do texto de todos os PDFs, nos nomes das
+  aulas e nas suas anotacoes (acentos nao importam).
+- "Diario": calendario - clique num dia e veja o que estudou, o que
+  baixou, os videos e o tempo daquele dia.
+
+BACKUP: copie a pasta  dados\  para o computador de vez em quando.
