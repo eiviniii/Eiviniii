@@ -1,6 +1,6 @@
 # Estudos Pendrive
 
-Sistema de estudos que roda direto do pendrive, alimentado por uma extensão do navegador (Chrome e Opera) que lê a plataforma de cursos (Pro 10 Concursos).
+Sistema de estudos que roda direto do pendrive, alimentado por uma extensão do navegador (Chrome e Opera) que lê a plataforma de cursos (Prodez Concursos — areadoaluno.prodezconcursos.com.br).
 
 **Para usar:** baixe o repositório (Code → Download ZIP), copie a pasta `estudos/pendrive` para o pendrive e siga o `LEIA-ME.txt` que está dentro dela.
 
@@ -9,7 +9,7 @@ Sistema de estudos que roda direto do pendrive, alimentado por uma extensão do 
 | Parte | Onde | O que faz |
 |---|---|---|
 | Programa | `pendrive/programa/estudos.exe` | Servidor local (http://localhost:8765) com banco SQLite em `pendrive/dados/`. Sem instalação. |
-| Interface | abre no navegador | Painel (tempo hoje/total, sequência, questões, acertos/erros, % por matéria, tópicos com mais erros), Cursos (cronograma por semana e dia), Matérias, Pesquisa por conteúdo dos PDFs, Diário (o que estudou em cada dia), Vídeos offline, Professor IA (Gemini). |
+| Interface | abre no navegador | Painel (tempo hoje/total, sequência, questões, acertos/erros, % por matéria, tópicos com mais erros), Cursos (cronograma por semana e dia), Matérias, Pesquisa por conteúdo dos PDFs, Diário (o que estudou em cada dia), Vídeos offline, Professor IA (Gemini), **Questões** (listas de exercícios viram banco de questões com gabarito), **Juntar matéria** (PDF único / texto para IA) e **Edital** (análise com datas, vagas, etapas, TAF). |
 | Extensão | `pendrive/extensao/` | Captura painel e cronograma, baixa apresentação/exercícios/mapa mental de cada aula, grava a videoaula da aba enquanto você assiste. |
 
 ## Como a extensão lê a plataforma
@@ -19,5 +19,7 @@ Não depende do HTML exato do site: procura rótulos ("Tempo de estudo", "Semana
 ## Desenvolvimento
 
 - Servidor: Go puro (`servidor/`), SQLite via `modernc.org/sqlite` (FTS5 para busca sem acentos), texto de PDF via `ledongthuc/pdf`. A interface (`servidor/web/`) vai embutida no executável.
+- Texto dos PDFs: lido no navegador com pdf.js (embutido em `servidor/web/pdfjs`, licença Apache-2.0), muito melhor que a leitura em Go, que fica só como reserva imediata.
+- Juntar PDFs: `pdfcpu`.
 - Compilar: `./compilar.sh` (Windows) ou `./compilar.sh todos` (também Linux/macOS).
 - Extensão: Manifest V3, sem build. Gravação: `tabCapture` + documento offscreen + `MediaRecorder` (WebM enviado em pedaços ao servidor; a duração é gravada no cabeçalho ao final para o vídeo poder ser avançado).

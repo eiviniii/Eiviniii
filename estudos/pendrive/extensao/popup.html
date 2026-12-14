@@ -35,21 +35,23 @@
     <h3>Cronograma do curso</h3>
     <input type="text" id="nomeCurso" placeholder="Nome do curso (opcional — usa o título da página)">
     <div class="linha"><button class="pri" id="bCrono">🗓️ Capturar cronograma</button></div>
-    <label><input type="checkbox" id="todas" checked> Clicar em todas as semanas (abas/sanfonas)</label>
+    <label><input type="checkbox" id="todas" checked> Passar por todas as semanas (na página do curso ele abre cada card sozinho — não mexa na aba até terminar)</label>
   </section>
 
   <section>
     <h3>Videoaula aberta</h3>
-    <div class="linha"><select id="materia"><option value="">Matéria…</option></select></div>
-    <input type="text" id="novaMateria" placeholder="ou digite uma matéria nova" style="margin-top:4px">
-    <div class="linha" style="margin-top:6px"><button class="pri" id="bMat">📥 Baixar materiais</button></div>
+    <div class="dica" id="infoAula">A matéria é lida da página da aula. Só escolha abaixo se quiser trocar.</div>
+    <div class="linha"><select id="materia"><option value="">Matéria (automática)</option></select></div>
+    <input type="text" id="novaMateria" placeholder="ou digite uma matéria" style="margin-top:4px">
+    <div class="linha" style="margin-top:6px"><button class="pri" id="bMat">📥 Baixar materiais desta aula</button></div>
+    <div class="linha"><button id="bProx">⏭️ Baixar esta e as próximas</button><input type="text" id="quantas" value="5" style="flex:.25;text-align:center"><span class="dica" style="flex:.35">aulas</span></div>
     <div id="listaMat"></div>
     <label><input type="checkbox" id="interceptar"> Mandar para o pendrive tudo que eu baixar nesta aula (30 min)</label>
     <div class="linha" style="margin-top:6px">
       <button id="bGravar">⏺ Gravar vídeo</button>
       <select id="qualidade" style="flex:.6"><option value="baixa">480p (leve)</option><option value="media" selected>720p</option><option value="alta">1080p</option></select>
     </div>
-    <div class="dica">Dê play na aula e deixe a aba aberta. Pode usar outras abas. Clique em Parar ao terminar.</div>
+    <div class="dica">Dê play e coloque o vídeo em <b>tela cheia</b> (assim grava só a aula). Deixe a aba aberta e clique em Parar no fim.</div>
   </section>
 
   <section>
@@ -69,6 +71,8 @@
       <button id="bEnsinar" style="flex:none">🎯 Ensinar</button>
     </div>
     <div class="dica">Escolha o campo, clique em Ensinar e depois clique no número/quadro certo na página. <a href="#" id="esquecer">Esquecer o que aprendi neste site</a></div>
+    <div class="linha" style="margin-top:6px"><button id="bDiag">🩺 Gerar relatório desta página</button></div>
+    <div class="dica">Se algo não funcionar, gere o relatório nesta página e envie o arquivo (pasta dados\diagnostico do pendrive) para ajustar a leitura.</div>
   </section>
 
   <section><h3>Resultado</h3><div id="saida" class="dica">—</div></section>

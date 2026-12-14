@@ -25,6 +25,126 @@ async function noSite(tabId, funcao, ...args) {
   return res?.result;
 }
 
+// Instala no próprio site (mundo MAIN) um registro dos arquivos que a página baixa (fetch/XHR/window.open).
+// Assim pegamos o endereço real do PDF quando o site abre um visualizador em vez de um link.
+async function instalarEspiao(tabId) {
+  await chrome.scripting.executeScript({
+    target: { tabId }, world: 'MAIN',
+    func: () => {
+      if (window.__estudosEspiao) return;
+      window.__estudosEspiao = true;
+      const RE = /pdf|image\/(png|jpe?g|webp)|octet-stream|officedocument/i;
+      const guardar = (u) => {
+        try {
+          const abs = new URL(u, location.href).href;
+          const d = document.documentElement.dataset;
+          const l = JSON.parse(d.estudosUrls || '[]');
+          l.push(abs); // repete de propósito: abrir o mesmo arquivo de novo também conta
+          d.estudosUrls = JSON.stringify(l.slice(-300));
+          d.estudosTotal = String(+(d.estudosTotal || 0) + 1);
+        } catch {}
+      };
+      const fetchOrig = window.fetch;
+      window.fetch = async function (...a) {
+        const r = await fetchOrig.apply(this, a);
+        try { if (RE.test(r.headers.get('content-type') || '')) guardar(r.url || (a[0]?.url ?? a[0])); } catch {}
+        return r;
+      };
+      const abrir = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (m, u, ...r) {
+        this.addEventListener('load', () => { try { if (RE.test(this.getResponseHeader('content-type') || '')) guardar(this.responseURL || u); } catch {} });
+        return abrir.call(this, m, u, ...r);
+      };
+      const winOpen = window.open;
+      window.open = function (u, ...r) {
+        if (u) guardar(u);
+        if (document.documentElement.dataset.estudosCaptura === '1') return null; // durante a captura não abre abas
+        return winOpen.call(this, u, ...r);
+      };
+    },
+  }).catch(() => {});
+}
+
+const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// espera a aba carregar e a condição ficar verdadeira (sites SPA trocam o conteúdo sem recarregar)
+async function esperarPagina(tabId, funcao, args, condicao, limite = 20000) {
+  const fim = Date.now() + limite;
+  while (Date.now() < fim) {
+    await dormir(900);
+    try {
+      const tab = await chrome.tabs.get(tabId);
+      if (tab.status !== 'complete') continue;
+      const r = await noSite(tabId, funcao, ...args);
+      if (condicao(r)) return r;
+    } catch {}
+  }
+  return null;
+}
+
+// condição "a lista de aulas apareceu e parou de crescer" (duas leituras seguidas iguais)
+function estavel() {
+  let antes = -1;
+  return (r) => { const n = r?.aulas?.length || 0; const ok = n > 0 && n === antes; antes = n; return ok; };
+}
+
+// Página do curso (Prodez): abre cada card "Semana NN" / módulo, lê as aulas e volta.
+async function capturarCursoInteiro(tabId, nomeCurso) {
+  const tab = await chrome.tabs.get(tabId);
+  const urlCurso = tab.url;
+  const mods = await noSite(tabId, 'listarModulos');
+  if (!mods || mods.length < 2) return null; // não é a página de módulos
+  const todas = [];
+  let curso = null;
+  const relatorio = [];
+  for (let i = 0; i < mods.length; i++) {
+    const m = mods[i];
+    if (i > 0 || (await chrome.tabs.get(tabId)).url !== urlCurso) {
+      await chrome.tabs.update(tabId, { url: urlCurso });
+      await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= mods.length, 25000);
+    }
+    if (m.href) await chrome.tabs.update(tabId, { url: m.href });
+    else await noSite(tabId, 'clicarModulo', i);
+    const r = await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana, dia: m.semana ? '' : m.rotulo }],
+      estavel(), 25000);
+    if (r) {
+      curso = curso || r.curso;
+      todas.push(...r.aulas);
+      relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
+    } else relatorio.push(`${m.rotulo}: não consegui ler`);
+  }
+  await chrome.tabs.update(tabId, { url: urlCurso });
+  await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 15000);
+  curso = curso || { nome: 'Curso', url: urlCurso };
+  if (nomeCurso) curso.nome = nomeCurso;
+  return { curso, aulas: todas, relatorio };
+}
+
+async function lerAulaAtual(tabId) {
+  await instalarEspiao(tabId);
+  const r = await noSite(tabId, 'lerMateriais', { clicar: true });
+  // liga a aula ao cronograma (pelo endereço ou pelo título) e corrige a matéria
+  const aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
+  return { ...r, aula };
+}
+
+async function baixarAulas(tabId, quantas, meta = {}) {
+  const resumo = [];
+  for (let i = 0; i < quantas; i++) {
+    const r = await lerAulaAtual(tabId);
+    const itens = r.itens.filter((x) => x.url);
+    const res = await baixarTodos(tabId, itens, { materia: meta.materia || r.materia || r.aula?.materia || '', aula_url: r.aula_url, titulo: r.titulo });
+    resumo.push({ titulo: r.titulo, materia: r.materia, ok: res.filter((x) => x.ok).length, falhas: res.filter((x) => !x.ok).length + r.itens.filter((x) => !x.url).length });
+    if (i === quantas - 1) break;
+    const antes = (await chrome.tabs.get(tabId)).url;
+    if (!(await noSite(tabId, 'clicarProximaAula'))) break;
+    const ok = await esperarPagina(tabId, 'lerMateriais', [], (x) => x && x.aula_url !== antes && x.titulo, 25000);
+    if (!ok) break;
+    await dormir(1500);
+  }
+  return resumo;
+}
+
 // ---------- download de materiais ----------
 function nomeDoArquivo(disp, url, sugestao, tipoMime) {
   let nome = '';
@@ -66,6 +186,7 @@ async function enviarArquivo({ blob, tipo, disp, final }, item, meta) {
   fd.append('tipo', item.tipo || tipoPorNome(nome));
   fd.append('materia', meta.materia || '');
   fd.append('aula_url', meta.aula_url || '');
+  fd.append('aula_titulo', meta.titulo || '');
   fd.append('origem_url', item.url);
   return api('arquivos', { method: 'POST', body: fd });
 }
@@ -149,10 +270,11 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !tab.url?.startsWith('http')) return;
   const { auto = {} } = await chrome.storage.local.get('auto');
   const host = new URL(tab.url).hostname;
-  if (!auto[host]) return;
+  const padrao = /(^|\.)prodezconcursos\.com\.br$/.test(host) && auto[host] !== false;
+  if (!auto[host] && !padrao) return;
   setTimeout(async () => {
     try {
-      const { dados, achados } = await noSite(tabId, 'lerPainel');
+      const { dados, achados } = await noSite(tabId, 'lerPainel', { auto: true });
       const util = Object.keys(achados).length >= 2 || dados.materias?.length >= 2 || dados.topicos?.length >= 2;
       if (util) {
         await api('painel', { json: dados });
@@ -181,17 +303,24 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
         return { ...r, enviado };
       }
       case 'cronograma': {
-        const r = await noSite(msg.tabId, msg.todas ? 'lerTodasSemanas' : 'lerCronograma');
+        let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso) : null;
+        if (!r) r = await noSite(msg.tabId, msg.todas ? 'lerTodasSemanas' : 'lerCronograma');
         if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
         if (!r.aulas.length) return { ...r, enviado: null };
         const enviado = await api('cronograma', { json: r });
         return { ...r, enviado };
       }
       case 'materiais': {
-        const r = await noSite(msg.tabId, 'lerMateriais');
-        const aula = await api('aula?url=' + encodeURIComponent(r.aula_url)).catch(() => ({}));
+        const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
+        if (!msg.clicar) r.aula = await api('aula?url=' + encodeURIComponent(r.aula_url) + '&titulo=' + encodeURIComponent(r.titulo)).catch(() => ({}));
         const materias = await api('materias').catch(() => []);
-        return { ...r, aula, materias: materias.map((m) => m.materia) };
+        return { ...r, materias: materias.map((m) => m.materia) };
+      }
+      case 'proximas': return baixarAulas(msg.tabId, Math.max(1, Math.min(60, msg.quantas || 1)), msg.meta);
+      case 'diagnostico': {
+        await instalarEspiao(msg.tabId);
+        const d = await noSite(msg.tabId, 'diagnostico');
+        return api('diagnostico', { json: d });
       }
       case 'baixar': return baixarTodos(msg.tabId, msg.itens, msg.meta);
       case 'interceptar': {

@@ -72,7 +72,7 @@ rotas.painel = async () => {
 
   app.innerHTML = `
   <h1>Painel de estudos</h1>
-  ${!p.atual ? `<div class="aviso">Ainda não há dados da plataforma. Entre no Pro 10 Concursos com a extensão instalada e clique em <b>Capturar painel</b>. Veja <a href="#/config">Configurações → Como usar</a>.</div>` :
+  ${!p.atual ? `<div class="aviso">Ainda não há dados da plataforma. Entre no Prodez Concursos com a extensão instalada e clique em <b>Capturar painel</b>. Veja <a href="#/config">Configurações → Como usar</a>.</div>` :
     `<p class="dica">Última leitura da plataforma: ${esc(a.capturado_em)}</p>`}
   <div class="grade">
     <div class="card kpi"><div class="rot">⏱️ Estudo hoje</div><div class="val">${fmtMin(a.tempo_hoje_min)}</div></div>
@@ -92,8 +92,8 @@ rotas.painel = async () => {
         <span class="num">${m.percentual != null ? Math.round(m.percentual) + '%' : '—'}</span></div>`).join('') : '<div class="vazio">Sem dados ainda</div>'}
     </div>
     <div class="card"><h2>🎯 Tópicos para focar (onde você mais erra)</h2>
-      ${p.topicos.length ? `<table class="tabela"><tr><th>Tópico</th><th>Matéria</th><th>Erros</th><th>Acerto</th></tr>
-        ${p.topicos.map((t) => `<tr><td>${esc(t.topico)}</td><td>${esc(t.materia)}</td><td><b style="color:var(--erro)">${t.erros ?? '—'}</b></td>
+      ${p.topicos.length ? `<table class="tabela"><tr><th>Assunto</th><th>Acertos</th><th>Erros</th><th>Acerto</th></tr>
+        ${p.topicos.map((t) => `<tr><td>${esc(t.topico)}${t.materia ? `<div class="dica">${esc(t.materia)}</div>` : ''}</td><td style="color:var(--ok)">${t.acertos ?? '—'}</td><td><b style="color:var(--erro)">${t.erros ?? '—'}</b></td>
         <td>${t.percentual != null ? Math.round(t.percentual) + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="vazio">Sem dados ainda</div>'}
     </div>
   </div>
@@ -119,9 +119,10 @@ async function cursoDetalhe(id) {
   const { curso, aulas } = await api('cursos/' + id);
   const semanas = {};
   aulas.forEach((a) => ((semanas[a.semana || 0] ??= {})[a.dia || 'Sem dia'] ??= []).push(a));
-  const feitas = aulas.filter((a) => a.estudada_em).length;
-  // abre a primeira semana que ainda tem aula pendente
-  const semanaAtual = aulas.find((a) => !a.estudada_em)?.semana;
+  aulas.forEach((a) => { a.feita = !!(a.estudada_em || a.concluida); });
+  const feitas = aulas.filter((a) => a.feita).length;
+  // abre a primeira semana (numerada) que ainda tem aula pendente
+  const semanaAtual = aulas.find((a) => !a.feita && a.semana)?.semana ?? aulas.find((a) => !a.feita)?.semana;
   app.innerHTML = `<p><a href="#/cursos">← Cursos</a></p>
   <div class="linha" style="justify-content:space-between"><h1>${esc(curso.nome)}</h1>
     <button class="btn perigo peq" onclick="apagarCurso(${curso.id})">Apagar curso</button></div>
@@ -130,12 +131,12 @@ async function cursoDetalhe(id) {
   ${Object.keys(semanas).sort((a, b) => a - b).map((s) => {
     const dias = semanas[s];
     const total = Object.values(dias).flat();
-    return `<details class="semana" ${+s === semanaAtual ? 'open' : ''}><summary>${+s ? 'Semana ' + s : 'Sem semana'}
-      <span class="tag">${total.filter((a) => a.estudada_em).length}/${total.length}</span></summary>
+    return `<details class="semana" ${+s === semanaAtual ? 'open' : ''}><summary>${+s ? 'Semana ' + s : 'Extras e bônus'}
+      <span class="tag">${total.filter((a) => a.feita).length}/${total.length}</span></summary>
       <div class="dias">${Object.entries(dias).map(([dia, lista]) => `
         <div class="dia"><h4>${esc(dia)} <span class="tag">${lista.length} aulas</span></h4>
-        ${lista.map((a) => `<div class="aula ${a.estudada_em ? 'feita' : ''}" onclick="abrirAula(${a.id}, ${curso.id})">
-          <div class="mat">${a.estudada_em ? '✅ ' : ''}${esc(a.materia || 'Matéria?')}</div>
+        ${lista.map((a) => `<div class="aula ${a.feita ? 'feita' : ''}" onclick="abrirAula(${a.id}, ${curso.id})">
+          <div class="mat">${a.feita ? '✅ ' : ''}${esc(a.materia || 'Matéria?')}</div>
           <div>${esc(a.titulo)}</div>
           <div class="prof">${esc(a.professor || '')} ${a.arquivos ? `· 📄${a.arquivos}` : ''} ${a.videos ? `· 🎬${a.videos}` : ''}</div>
         </div>`).join('')}</div>`).join('')}</div></details>`;
@@ -149,7 +150,8 @@ async function abrirAula(id, cursoId) {
   abrirModal(`<h2>${esc(a.titulo)}</h2>
   <p class="dica">${esc(a.materia)} · ${esc(a.professor || '')} · Semana ${a.semana} · ${esc(a.dia)}</p>
   <p class="linha">
-    <button class="btn ${a.estudada_em ? '' : 'pri'}" onclick="marcar(${id}, ${!a.estudada_em}, ${cursoId})">${a.estudada_em ? 'Desmarcar estudada' : '✅ Marcar como estudada'}</button>
+    <button class="btn ${a.estudada_em ? '' : 'pri'}" onclick="marcar(${id}, ${!a.estudada_em}, ${cursoId})">${a.estudada_em ? 'Desmarcar estudada' : '✅ Marcar como estudada hoje'}</button>
+    ${a.concluida ? '<span class="tag">✔ concluída na plataforma</span>' : ''}
     ${/^https?:/.test(a.url || "") ? `<a class="btn" href="${esc(a.url)}" target="_blank">Abrir na plataforma ↗</a>` : ''}
     <a class="btn" href="#/ia" onclick="fecharModal()">🤖 Perguntar à IA</a>
   </p>
@@ -189,7 +191,15 @@ rotas.materias = async (nome) => {
     const tipos = ['Apresentação', 'Exercícios', 'Mapa mental'];
     const outros = arqs.filter((f) => !tipos.includes(f.tipo));
     app.innerHTML = `<p><a href="#/materias">← Matérias</a></p><h1>${esc(nome)}</h1>
-    <p class="linha"><a class="btn" href="#/busca">🔎 Pesquisar no conteúdo</a> <a class="btn" href="#/ia">🤖 Perguntar à IA</a></p>
+    <div class="card"><h2>📚 Juntar a matéria inteira</h2>
+      <p class="dica">Junta todas as apresentações desta matéria, em ordem de semana e aula, num arquivo só. Para um PDF de estudos personalizado, mande o PDF (ou o texto) para o Claude.</p>
+      <p class="linha">
+        <a class="btn pri" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Apresentação')}">📄 PDF único das apresentações</a>
+        <a class="btn" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Apresentação')}&formato=txt">📝 Texto para IA (com pedido pronto)</a>
+        <a class="btn" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Mapa mental')}">🧠 PDF dos mapas mentais</a>
+        <a class="btn" href="/api/juntar?materia=${enc(nome)}&tipo=${enc('Exercícios')}">📝 PDF dos exercícios</a>
+      </p></div>
+    <p class="linha"><a class="btn" href="#/questoes/${enc(nome)}">✍️ Resolver questões desta matéria</a> <a class="btn" href="#/busca">🔎 Pesquisar no conteúdo</a> <a class="btn" href="#/ia">🤖 Perguntar à IA</a></p>
     ${tipos.map((t) => { const l = arqs.filter((f) => f.tipo === t); return l.length ? `<div class="card"><h2>${tipoIcone(t)} ${t} (${l.length})</h2>${listaArquivos(l)}</div>` : ''; }).join('')}
     ${outros.length ? `<div class="card"><h2>📄 Outros (${outros.length})</h2>${listaArquivos(outros)}</div>` : ''}
     ${vids.length ? `<div class="card"><h2>🎬 Vídeos (${vids.length})</h2>${vids.map((v) => `<p><button class="btn" onclick="tocarVideo(${js(v.caminho)},${js(v.titulo)})">▶ ${esc(v.titulo)}</button> <span class="dica">${fmtData(v.criado_em)} · ${fmtTam(v.tamanho)}</span></p>`).join('')}</div>` : ''}
@@ -337,7 +347,7 @@ rotas.config = async () => {
   <div class="card"><h2>📖 Como usar</h2><ol>
     <li>Coloque o pendrive e dê dois cliques em <b>INICIAR-ESTUDOS.bat</b> (Windows). Esta página abre sozinha.</li>
     <li>Instale a extensão uma vez em cada navegador (Chrome e Opera): veja <b>LEIA-ME.txt</b> no pendrive.</li>
-    <li>Entre no Pro 10 Concursos. No <b>início</b> (painel), clique no ícone da extensão → <b>Capturar painel</b>.</li>
+    <li>Entre no Prodez Concursos. No <b>início</b> (painel), clique no ícone da extensão → <b>Capturar painel</b>.</li>
     <li>Abra o <b>cronograma</b> do curso → <b>Capturar cronograma</b>. As aulas aparecem em <a href="#/cursos">Cursos</a>, por semana e dia.</li>
     <li>Em cada <b>videoaula</b> → <b>Baixar materiais</b> (apresentação, exercícios e mapa mental vão para a pasta da matéria).</li>
     <li>Para ter o vídeo offline → <b>Gravar vídeo</b> e deixe a aula tocando; clique em <b>Parar</b> no fim.</li>
@@ -354,5 +364,227 @@ async function verificar() {
   try { await api('status'); $('#status').textContent = '🟢 Pendrive conectado'; }
   catch { $('#status').textContent = '🔴 Servidor desligado — rode INICIAR-ESTUDOS'; }
 }
+
+
+// ---------------- Leitura dos PDFs com pdf.js (em segundo plano) ----------------
+let pdfjsLib = null, lendo = false;
+async function lerPDFsPendentes() {
+  if (lendo) return;
+  lendo = true;
+  try {
+    const pend = await api('texto/pendentes');
+    if (!pend.length) { $('#leitura').textContent = ''; return; }
+    if (!pdfjsLib) {
+      pdfjsLib = await import('/pdfjs/pdf.min.mjs');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
+    }
+    const { textoDoPDF } = await import('/leitor-pdf.mjs');
+    let novasQuestoes = 0;
+    for (let i = 0; i < pend.length; i++) {
+      const p = pend[i];
+      $('#leitura').textContent = `📖 Lendo PDFs para a busca: ${pend.length - i} restantes`;
+      let corpo;
+      try {
+        const dados = new Uint8Array(await (await fetch(url(p.caminho))).arrayBuffer());
+        corpo = { texto: await textoDoPDF(pdfjsLib, dados) };
+      } catch (e) { corpo = { erro: String(e.message || e) }; }
+      const r = await api(`texto/${p.tipo}/${p.id}`, { json: corpo }).catch(() => ({}));
+      novasQuestoes += r.questoes || 0;
+    }
+    $('#leitura').textContent = novasQuestoes ? `✔ ${novasQuestoes} questões prontas em Questões` : '';
+  } catch (e) {
+    $('#leitura').textContent = '';
+  } finally { lendo = false; }
+}
+lerPDFsPendentes(); setInterval(lerPDFsPendentes, 30000);
+
+// ---------------- Questões ----------------
+let quiz = null;
+rotas.questoes = async (materia, modo = 'novas') => {
+  if (materia) return iniciarQuiz(materia, modo);
+  const r = await api('questoes/resumo');
+  const porMat = {};
+  r.arquivos.forEach((a) => (porMat[a.materia] ??= []).push(a));
+  app.innerHTML = `<h1>✍️ Banco de questões</h1>
+  <p class="dica">As listas de <b>Exercícios</b> baixadas viram questões automaticamente (enunciado, alternativas e gabarito). Seus acertos e erros ficam salvos.</p>
+  <div class="card"><div class="linha">
+    <a class="btn pri" href="#/questoes/__todas/novas">▶ Questões novas (todas as matérias)</a>
+    <a class="btn" href="#/questoes/__todas/erradas">🔁 Refazer as que errei</a>
+    <a class="btn" href="#/questoes/__todas/todas">🎲 Aleatórias</a></div></div>
+  ${r.materias.length ? `<div class="lista-mat">${r.materias.map((m) => {
+    const resp = m.respondidas || 0, pct = resp ? Math.round((m.acertos / resp) * 100) : null;
+    return `<div class="card"><h2>${esc(m.materia)}</h2>
+      <div class="dica">${m.total} questões · ${resp} respondidas${m.sem_gabarito ? ` · ${m.sem_gabarito} sem gabarito` : ''}</div>
+      ${pct != null ? `<div class="barra" style="grid-template-columns:1fr 50px"><div class="trilho"><div class="enc" style="width:${pct}%;background:${cor(pct)}"></div></div><span class="num">${pct}%</span></div>` : ''}
+      <p class="linha"><a class="btn pri peq" href="#/questoes/${enc(m.materia)}/novas">Novas</a>
+      <a class="btn peq" href="#/questoes/${enc(m.materia)}/erradas">Erradas (${m.erros || 0})</a>
+      <a class="btn peq" href="#/questoes/${enc(m.materia)}/todas">Todas</a></p></div>`;
+  }).join('')}</div>` : '<div class="vazio">Nenhuma questão ainda. Baixe as listas de exercícios das aulas com a extensão.</div>'}
+  ${r.arquivos.length ? `<div class="card"><h2>Listas de exercícios</h2><table class="tabela"><tr><th>Arquivo</th><th>Matéria</th><th>Questões</th><th></th></tr>
+    ${r.arquivos.map((a) => `<tr><td><a href="javascript:void 0" onclick="abrirArquivo(${js(a.caminho)},${js(a.nome)})">📝 ${esc(a.nome)}</a>${a.semana ? ` <span class="tag">S${a.semana}</span>` : ''}</td><td>${esc(a.materia)}</td>
+    <td>${a.questoes ? `<b>${a.questoes}</b>` : '<span class="dica">0</span>'}</td>
+    <td><button class="btn peq" title="Usa a IA para separar as questões quando a leitura automática falha" onclick="extrairIA(${a.id}, this)">🤖 Extrair com IA</button></td></tr>`).join('')}</table></div>` : ''}`;
+};
+
+async function extrairIA(id, botao) {
+  botao.disabled = true; botao.textContent = 'Lendo…';
+  try { const r = await api('questoes/extrair', { json: { arquivo_id: id, ia: true } }); botao.textContent = `✔ ${r.questoes} questões`; }
+  catch (e) { botao.textContent = '⚠️ ' + e.message; }
+}
+
+async function iniciarQuiz(materia, modo) {
+  const q = new URLSearchParams({ modo, limite: 200, aleatorio: modo === 'novas' ? '0' : '1' });
+  if (materia !== '__todas') q.set('materia', materia);
+  const lista = await api('questoes?' + q);
+  quiz = { lista, i: 0, acertos: 0, erros: 0, materia, modo };
+  mostrarQuestao();
+}
+
+function mostrarQuestao() {
+  const { lista, i, materia } = quiz;
+  const titulo = materia === '__todas' ? 'Todas as matérias' : materia;
+  if (i >= lista.length) {
+    const tot = quiz.acertos + quiz.erros;
+    app.innerHTML = `<p><a href="#/questoes">← Questões</a></p><h1>${esc(titulo)}</h1>
+    <div class="card"><h2>${lista.length ? '🏁 Fim da rodada' : 'Nada por aqui'}</h2>
+    ${tot ? `<p>✅ ${quiz.acertos} acertos · ❌ ${quiz.erros} erros · <b>${Math.round((quiz.acertos / tot) * 100)}%</b></p>` : `<p class="dica">${lista.length ? '' : 'Não há questões nesse filtro.'}</p>`}
+    <p class="linha"><a class="btn pri" href="#/questoes">Voltar</a>${quiz.erros ? `<a class="btn" href="#/questoes/${enc(materia)}/erradas">🔁 Refazer erradas</a>` : ''}</p></div>`;
+    return;
+  }
+  const x = lista[i];
+  const opcoes = x.tipo === 'CE' ? [['Certo', 'Certo'], ['Errado', 'Errado']] : x.alternativas.map((a) => [a.letra, `<b>${esc(a.letra)})</b> ${esc(a.texto)}`]);
+  app.innerHTML = `<p><a href="#/questoes">← Questões</a></p>
+  <div class="linha" style="justify-content:space-between"><h1>${esc(titulo)}</h1><span class="dica">Questão ${i + 1} de ${lista.length} · ✅ ${quiz.acertos} · ❌ ${quiz.erros}</span></div>
+  <div class="card">
+    <div class="dica">${esc(x.materia)} · ${esc(x.arquivo || '')} · nº ${x.numero}${x.vezes ? ` · já respondida ${x.vezes}x` : ''}</div>
+    <p style="white-space:pre-wrap;font-size:16px">${esc(x.enunciado)}</p>
+    <div id="opcoes">${opcoes.map(([v, h]) => `<button class="btn alt" data-v="${esc(v)}" onclick="responder(${js(v)})">${h}</button>`).join('')}</div>
+    <div id="retorno"></div>
+  </div>`;
+}
+
+async function responder(v) {
+  const x = quiz.lista[quiz.i];
+  document.querySelectorAll('#opcoes .alt').forEach((b) => (b.disabled = true));
+  const r = await api(`questoes/${x.id}/responder`, { json: { resposta: v } });
+  const marcar = (val, cls) => document.querySelector(`#opcoes .alt[data-v="${CSS.escape(val)}"]`)?.classList.add(cls);
+  if (r.correta === 1) { quiz.acertos++; marcar(v, 'certa'); }
+  else if (r.correta === 0) { quiz.erros++; marcar(v, 'errada'); marcar(r.gabarito, 'certa'); }
+  const pergunta = `Explique esta questão de forma simples, dizendo por que a resposta correta é ${r.gabarito || '(descubra qual é)'} e por que as outras estão erradas:\n\n${x.enunciado}\n${(x.alternativas || []).map((a) => a.letra + ') ' + a.texto).join('\n')}`;
+  $('#retorno').innerHTML = `<p style="margin-top:12px"><b>${r.correta === 1 ? '✅ Acertou!' : r.correta === 0 ? `❌ Errou. Gabarito: ${esc(r.gabarito)}` : '⚠️ Esta questão está sem gabarito no PDF.'}</b></p>
+    ${r.comentario ? `<p class="dica" style="white-space:pre-wrap">${esc(r.comentario)}</p>` : ''}
+    <p class="linha"><button class="btn pri" onclick="quiz.i++; mostrarQuestao()">Próxima →</button>
+    <button class="btn" onclick='explicarQuestao(${esc(JSON.stringify(pergunta))})'>🤖 Explicar com IA</button></p><div id="explica"></div>`;
+}
+
+async function explicarQuestao(pergunta) {
+  $('#explica').innerHTML = '<p class="dica">Pensando…</p>';
+  try { const r = await api('ia', { json: { pergunta, usar_busca: true } }); $('#explica').innerHTML = `<div class="msg ia" style="max-width:100%">${markdown(r.resposta)}</div>`; }
+  catch (e) { $('#explica').innerHTML = `<div class="aviso">${esc(e.message)}</div>`; }
+}
+
+// ---------------- Edital ----------------
+rotas.edital = async (id) => {
+  if (id) return editalDetalhe(id);
+  const lista = await api('editais');
+  app.innerHTML = `<h1>📜 Editais</h1>
+  <div class="card"><h2>Enviar edital (PDF)</h2>
+    <p class="dica">O sistema lê o edital inteiro e monta um resumo: datas, vagas, salário, etapas, pontuação, matérias, TAF e pontos de atenção. A análise completa usa o Gemini (precisa de internet e da chave em Configurações).</p>
+    <div class="linha"><input type="file" id="arqEdital" accept="application/pdf"><button class="btn pri" id="bEdital" onclick="enviarEdital()">Enviar e analisar</button></div>
+    <p id="msgEdital" class="dica"></p></div>
+  ${lista.length ? `<div class="card"><table class="tabela"><tr><th>Edital</th><th>Órgão</th><th>Banca</th><th>Enviado</th><th></th></tr>
+    ${lista.map((e) => `<tr><td><a href="#/edital/${e.id}">${esc(e.concurso || e.nome)}</a></td><td>${esc(e.orgao || '')}</td><td>${esc(e.banca || '')}</td><td class="dica">${fmtData(e.criado_em)}</td>
+    <td>${e.analisado ? '<span class="tag">analisado</span>' : '<span class="tag">só datas</span>'}</td></tr>`).join('')}</table></div>` : ''}`;
+};
+
+async function enviarEdital() {
+  const f = $('#arqEdital').files[0];
+  if (!f) return;
+  const msg = (t) => ($('#msgEdital').textContent = t);
+  $('#bEdital').disabled = true;
+  try {
+    msg('Enviando…');
+    const fd = new FormData(); fd.append('arquivo', f);
+    const r = await api('editais', { method: 'POST', body: fd });
+    msg('Lendo o PDF…');
+    if (!pdfjsLib) { pdfjsLib = await import('/pdfjs/pdf.min.mjs'); pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs'; }
+    const { textoDoPDF } = await import('/leitor-pdf.mjs');
+    const texto = await textoDoPDF(pdfjsLib, new Uint8Array(await f.arrayBuffer()));
+    await api(`texto/edital/${r.id}`, { json: { texto } });
+    if (r.ia) {
+      msg('Analisando com IA… (pode levar até 2 minutos em editais grandes)');
+      await api(`editais/${r.id}/analisar`, { method: 'POST' }).catch((e) => alert('Análise com IA falhou: ' + e.message + '\nMostrando só as datas encontradas.'));
+    }
+    location.hash = '#/edital/' + r.id;
+  } catch (e) { msg('⚠️ ' + e.message); $('#bEdital').disabled = false; }
+}
+
+const val = (v) => (v == null || v === '' || (Array.isArray(v) && !v.length) ? '' : v);
+const tabela = (cab, linhas) => linhas.length ? `<table class="tabela"><tr>${cab.map((c) => `<th>${c}</th>`).join('')}</tr>${linhas.map((l) => `<tr>${l.map((c) => `<td>${esc(c ?? '')}</td>`).join('')}</tr>`).join('')}</table>` : '';
+
+async function editalDetalhe(id) {
+  const e = await api('editais/' + id);
+  const a = e.analise;
+  const topo = `<p><a href="#/edital">← Editais</a></p>
+  <div class="linha" style="justify-content:space-between"><h1>${esc(a?.concurso || e.nome)}</h1>
+  <span class="linha" style="flex:none"><a class="btn" href="${url(e.caminho)}" target="_blank">📄 Abrir PDF</a>
+  <button class="btn" onclick="reanalisar(${e.id}, this)">🤖 ${a ? 'Analisar de novo' : 'Analisar com IA'}</button>
+  <button class="btn perigo" onclick="apagarEdital(${e.id})">Apagar</button></span></div>`;
+  if (!a) {
+    app.innerHTML = topo + `<div class="aviso">Ainda sem análise completa. ${e.caracteres ? '' : 'Não consegui ler texto deste PDF (pode ser escaneado).'} Abaixo, as datas que aparecem no edital.</div>` + datasHTML(e.datas);
+    return;
+  }
+  // próximos eventos com contagem regressiva
+  const hojeD = new Date(new Date().toDateString());
+  const eventos = (a.cronograma || []).map((c) => ({ ...c, d: /^\d{4}-\d{2}-\d{2}$/.test(c.data || '') ? new Date(c.data + 'T00:00') : null }));
+  const proximos = eventos.filter((c) => c.d && c.d >= hojeD).sort((x, y) => x.d - y.d).slice(0, 4);
+  const vagas = (a.cargos || []).map((c) => c.vagas).filter(Boolean);
+  const po = a.prova_objetiva || {}, taf = a.taf || {}, pd = a.prova_discursiva || {};
+  app.innerHTML = topo + `
+  <p>${esc(a.resumo || '')}</p>
+  <div class="grade">
+    ${a.orgao ? `<div class="card kpi"><div class="rot">🏛️ Órgão</div><div style="font-weight:600">${esc(a.orgao)}</div></div>` : ''}
+    ${a.banca ? `<div class="card kpi"><div class="rot">📋 Banca</div><div class="val" style="font-size:22px">${esc(a.banca)}</div></div>` : ''}
+    ${vagas.length ? `<div class="card kpi"><div class="rot">👥 Vagas</div><div class="val" style="font-size:22px">${esc(vagas.join(' + '))}</div></div>` : ''}
+    ${a.cargos?.[0]?.salario ? `<div class="card kpi ok"><div class="rot">💰 Salário</div><div class="val" style="font-size:20px">${esc(a.cargos[0].salario)}</div></div>` : ''}
+    ${a.taxa_inscricao ? `<div class="card kpi"><div class="rot">🧾 Inscrição</div><div class="val" style="font-size:20px">${esc(a.taxa_inscricao)}</div></div>` : ''}
+    ${po.questoes_total ? `<div class="card kpi"><div class="rot">✍️ Prova objetiva</div><div class="val" style="font-size:22px">${esc(po.questoes_total)} questões</div><div class="sub">${esc(po.duracao || '')}</div></div>` : ''}
+  </div>
+  ${proximos.length ? `<div class="card"><h2>⏰ Próximas datas</h2><div class="grade">${proximos.map((c) => {
+    const dias = Math.round((c.d - hojeD) / 864e5);
+    return `<div class="card kpi" style="margin:0"><div class="rot">${esc(c.evento)}</div><div class="val" style="font-size:24px">${dias === 0 ? 'HOJE' : dias + ' dias'}</div><div class="sub">${c.d.toLocaleDateString('pt-BR')}</div></div>`;
+  }).join('')}</div></div>` : ''}
+  <div class="duas">
+    <div class="card"><h2>📅 Cronograma</h2>${tabela(['Evento', 'Data', 'Obs.'], eventos.map((c) => [c.evento, c.d ? c.d.toLocaleDateString('pt-BR') : c.data_texto, c.observacao])) || '<p class="dica">—</p>'}</div>
+    <div class="card"><h2>🪜 Etapas</h2>${tabela(['Etapa', 'Caráter', 'Pontos', 'Mínimo', 'Data'], (a.etapas || []).map((x) => [x.nome, x.carater, x.pontuacao_maxima, x.nota_minima, x.data_texto]))}
+      ${(a.etapas || []).filter((x) => x.descricao).map((x) => `<p class="dica"><b>${esc(x.nome)}:</b> ${esc(x.descricao)}</p>`).join('')}</div>
+  </div>
+  ${(a.cargos || []).length ? `<div class="card"><h2>👮 Cargos e vagas</h2>${tabela(['Cargo', 'Vagas', 'CR', 'PcD', 'Negros', 'Salário', 'Carga', 'Requisitos'], a.cargos.map((c) => [c.nome, c.vagas, c.cadastro_reserva, c.vagas_pcd, c.vagas_negros, c.salario, c.carga_horaria, c.requisitos]))}</div>` : ''}
+  ${(po.disciplinas || []).length ? `<div class="card"><h2>✍️ Prova objetiva</h2>
+    <p class="dica">${[po.tipo, po.alternativas && po.alternativas + ' alternativas', po.penalidade, po.criterio_aprovacao].filter(Boolean).map(esc).join(' · ')}</p>
+    ${tabela(['Disciplina', 'Questões', 'Peso', 'Pontos'], po.disciplinas.map((d) => [d.nome, d.questoes, d.peso, d.pontos]))}</div>` : ''}
+  ${pd.existe ? `<div class="card"><h2>📝 Prova discursiva / redação</h2><p>${esc(pd.descricao)}</p><p class="dica">${esc([pd.pontuacao, pd.criterio].filter(Boolean).join(' · '))}</p></div>` : ''}
+  ${taf.existe || (taf.provas || []).length ? `<div class="card"><h2>🏃 TAF — Teste de Aptidão Física ${taf.data_texto ? `<span class="tag">${esc(taf.data_texto)}</span>` : ''}</h2>
+    ${tabela(['Prova', 'Masculino', 'Feminino', 'Tentativas', 'Obs.'], (taf.provas || []).map((p) => [p.nome, p.masculino, p.feminino, p.tentativas, p.observacao]))}
+    ${taf.observacoes ? `<p class="dica">${esc(taf.observacoes)}</p>` : ''}</div>` : ''}
+  ${(a.outras_etapas || []).length ? `<div class="card"><h2>🔎 Outras etapas</h2>${a.outras_etapas.map((o) => `<p><b>${esc(o.nome)}:</b> ${esc(o.descricao)}</p>`).join('')}</div>` : ''}
+  ${(a.pontos_de_atencao || []).length ? `<div class="card" style="border-color:var(--alerta)"><h2>⚠️ Pontos de atenção</h2><ul>${a.pontos_de_atencao.map((p) => `<li>${esc(p)}</li>`).join('')}</ul></div>` : ''}
+  ${(a.conteudo_programatico || []).length ? `<div class="card"><h2>📚 Conteúdo programático</h2>${a.conteudo_programatico.map((d) => `<details><summary><b>${esc(d.disciplina)}</b> <span class="tag">${(d.topicos || []).length} tópicos</span></summary><ul>${(d.topicos || []).map((t) => `<li>${esc(t)}</li>`).join('')}</ul></details>`).join('')}</div>` : ''}
+  <div class="duas">
+    ${(a.criterios_desempate || []).length ? `<div class="card"><h2>⚖️ Desempate</h2><ol>${a.criterios_desempate.map((c) => `<li>${esc(c)}</li>`).join('')}</ol></div>` : ''}
+    ${(a.documentos_exigidos || []).length ? `<div class="card"><h2>📂 Documentos</h2><ul>${a.documentos_exigidos.map((c) => `<li>${esc(c)}</li>`).join('')}</ul></div>` : ''}
+  </div>
+  <details class="card"><summary><b>Todas as datas que aparecem no texto</b></summary>${datasHTML(e.datas)}</details>`;
+}
+
+const datasHTML = (datas) => datas?.length ? `<table class="tabela">${datas.map((d) => `<tr><td><b>${esc(d.data)}</b></td><td class="dica">${esc(d.trecho)}</td></tr>`).join('')}</table>` : '<div class="vazio">Nenhuma data encontrada.</div>';
+
+async function reanalisar(id, b) {
+  b.disabled = true; b.textContent = 'Analisando… (até 2 min)';
+  try { await api(`editais/${id}/analisar`, { method: 'POST' }); navegar(); } catch (e) { b.textContent = '⚠️ ' + e.message; }
+}
+async function apagarEdital(id) { if (confirm('Apagar este edital?')) { await api('editais/' + id, { method: 'DELETE' }); location.hash = '#/edital'; } }
+
+// ---------------- Início (fica no fim: todas as abas já registradas) ----------------
 verificar(); setInterval(verificar, 15000);
 navegar();

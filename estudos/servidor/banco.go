@@ -61,6 +61,27 @@ CREATE TABLE IF NOT EXISTS videos (
   criado_em TEXT DEFAULT (datetime('now','localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS questoes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  arquivo_id INTEGER REFERENCES arquivos(id) ON DELETE CASCADE,
+  materia TEXT, numero INTEGER, tipo TEXT, -- ME (múltipla escolha) ou CE (certo/errado)
+  enunciado TEXT, alternativas TEXT, gabarito TEXT, comentario TEXT, origem TEXT,
+  criado_em TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE (arquivo_id, numero)
+);
+CREATE TABLE IF NOT EXISTS respostas (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  questao_id INTEGER REFERENCES questoes(id) ON DELETE CASCADE,
+  resposta TEXT, correta INTEGER, em TEXT DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS respostas_q ON respostas(questao_id);
+
+CREATE TABLE IF NOT EXISTS editais (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  nome TEXT, caminho TEXT, texto TEXT, analise TEXT,
+  criado_em TEXT DEFAULT (datetime('now','localtime'))
+);
+
 CREATE TABLE IF NOT EXISTS anotacoes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   aula_id INTEGER REFERENCES aulas(id) ON DELETE CASCADE,
@@ -76,6 +97,24 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 	d.SetMaxOpenConns(1) // pendrive: uma conexão evita travas e é rápido o suficiente
 	if _, err := d.Exec(esquema); err != nil {
 		return nil, err
+	}
+	// migrações de versões antigas do banco
+	var tem int
+	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('aulas') WHERE name='concluida'`).Scan(&tem)
+	if tem == 0 {
+		if _, err := d.Exec(`ALTER TABLE aulas ADD COLUMN concluida INTEGER DEFAULT 0`); err != nil {
+			return nil, err
+		}
+	}
+	for _, t := range []string{"arquivos", "editais"} {
+		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('` + t + `') WHERE name='texto_fonte'`).Scan(&tem)
+		if tem == 0 {
+			d.Exec(`ALTER TABLE ` + t + ` ADD COLUMN texto_fonte TEXT`)
+		}
+	}
+	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('topicos_erro') WHERE name='acertos'`).Scan(&tem)
+	if tem == 0 {
+		d.Exec(`ALTER TABLE topicos_erro ADD COLUMN acertos INTEGER`)
 	}
 	return d, nil
 }

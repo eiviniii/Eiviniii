@@ -31,7 +31,7 @@ Se o Windows mostrar "O Windows protegeu o computador":
 - Fixe o icone azul do livro na barra do navegador
 
 ----------------------------------------------------------
-3) USAR NO DIA A DIA (Pro 10 Concursos)
+3) USAR NO DIA A DIA (Prodez Concursos)
 ----------------------------------------------------------
 PAINEL ........ Na tela inicial da plataforma, clique no icone da
                 extensao -> "Capturar painel" (tempo de hoje, total,
@@ -39,13 +39,17 @@ PAINEL ........ Na tela inicial da plataforma, clique no icone da
                 topicos com mais erro). Marque "Capturar automaticamente"
                 e ele faz isso sozinho toda vez que voce abrir o site.
 
-CRONOGRAMA .... Abra o curso -> cronograma -> "Capturar cronograma".
-                Com "Clicar em todas as semanas" marcado, ele passa por
-                Semana 1, 2, 3... e separa por dia, materia, aula e
-                professor.
+CRONOGRAMA .... Abra o curso (a tela com os cards "Semana 01", "Semana 02"...)
+                -> "Capturar cronograma". Ele abre cada semana sozinho,
+                le dia, materia, aula, professor e o que ja esta marcado
+                como concluido, e volta. Nao mexa na aba ate terminar.
 
-MATERIAIS ..... Abra a videoaula -> "Baixar materiais". Confira a lista
-                (apresentacao, exercicios, mapa mental) e confirme.
+MATERIAIS ..... Abra a videoaula -> "Baixar materiais desta aula". Ele
+                abre Apresentacao, Exercicios e Mapa mental sozinho, acha
+                os arquivos e mostra a lista para confirmar. A materia
+                vem da pagina da aula (ex.: Direito Penal).
+                "Baixar esta e as proximas N aulas": vai clicando em
+                PROXIMO e baixa tudo (deixe a aba quieta).
                 Os arquivos vao para:
                 dados\materias\<Materia>\Semana NN\<Tipo>\
                 Se o site usa botoes estranhos de download, marque
@@ -79,5 +83,20 @@ ENSINAR ....... Se a extensao nao achar algum numero ou o cronograma,
   aulas e nas suas anotacoes (acentos nao importam).
 - "Diario": calendario - clique num dia e veja o que estudou, o que
   baixou, os videos e o tempo daquele dia.
+
+----------------------------------------------------------
+6) QUESTOES, JUNTAR MATERIA E EDITAL
+----------------------------------------------------------
+QUESTOES ...... As listas de exercicios viram questoes para resolver
+                (com gabarito, acertos/erros salvos, refazer as erradas
+                e "Explicar com IA"). Abra o sistema depois de baixar:
+                ele le os PDFs sozinho em segundo plano.
+JUNTAR ........ Em Materias -> escolha a materia -> "PDF unico das
+                apresentacoes" ou "Texto para IA". Mande para o Claude
+                criar seu PDF de estudos personalizado.
+EDITAL ........ Aba Edital -> envie o PDF. Com a chave do Gemini ele
+                mostra datas (com contagem regressiva), vagas, salario,
+                etapas, pontuacao, materias da prova, TAF com indices e
+                pontos de atencao. Sem a chave, lista as datas achadas.
 
 BACKUP: copie a pasta  dados\  para o computador de vez em quando.

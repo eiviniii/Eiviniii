@@ -29,6 +29,8 @@ func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/cursos/{id}", getCurso)
 	m.HandleFunc("DELETE /api/cursos/{id}", delCurso)
 	m.HandleFunc("GET /api/aula", getAulaPorURL)
+	m.HandleFunc("POST /api/aula/vincular", postVincularAula)
+	m.HandleFunc("POST /api/diagnostico", postDiagnostico)
 	m.HandleFunc("POST /api/aulas/{id}/estudada", postEstudada)
 	m.HandleFunc("POST /api/aulas/{id}/anotacao", postAnotacao)
 
@@ -49,6 +51,7 @@ func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/config", getConfigAPI)
 	m.HandleFunc("POST /api/config", postConfigAPI)
 	m.HandleFunc("POST /api/ia", postIA)
+	registrarExtras(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -87,6 +90,7 @@ type painelIn struct {
 		Materia    string   `json:"materia"`
 		Topico     string   `json:"topico"`
 		Erros      *int     `json:"erros"`
+		Acertos    *int     `json:"acertos"`
 		Percentual *float64 `json:"percentual"`
 	} `json:"topicos"`
 }
@@ -135,7 +139,7 @@ func postPainel(w http.ResponseWriter, r *http.Request) {
 			if strings.TrimSpace(t.Topico) == "" {
 				continue
 			}
-			tx.Exec(`INSERT OR REPLACE INTO topicos_erro VALUES(?,?,?,?,?)`, d, strings.TrimSpace(t.Materia), strings.TrimSpace(t.Topico), t.Erros, t.Percentual)
+			tx.Exec(`INSERT OR REPLACE INTO topicos_erro(data,materia,topico,erros,percentual,acertos) VALUES(?,?,?,?,?,?)`, d, strings.TrimSpace(t.Materia), strings.TrimSpace(t.Topico), t.Erros, t.Percentual, t.Acertos)
 		}
 	}
 	if err := tx.Commit(); err != nil {
@@ -150,7 +154,7 @@ func getPainel(w http.ResponseWriter, r *http.Request) {
 	hist, _ := linhas(db.Query(`SELECT data,tempo_hoje_min,questoes,acertos,erros FROM painel ORDER BY data DESC LIMIT 60`))
 	mats, _ := linhas(db.Query(`SELECT materia,percentual,acertos,erros FROM desempenho_materia
 		WHERE data=(SELECT MAX(data) FROM desempenho_materia) ORDER BY percentual DESC`))
-	tops, _ := linhas(db.Query(`SELECT materia,topico,erros,percentual FROM topicos_erro
+	tops, _ := linhas(db.Query(`SELECT materia,topico,erros,acertos,percentual FROM topicos_erro
 		WHERE data=(SELECT MAX(data) FROM topicos_erro) ORDER BY erros DESC, percentual ASC LIMIT 30`))
 	var estudadasHoje, arquivos, videos int
 	db.QueryRow(`SELECT COUNT(*) FROM aulas WHERE date(estudada_em)=?`, hoje()).Scan(&estudadasHoje)
@@ -179,6 +183,7 @@ type cronoIn struct {
 		Professor string `json:"professor"`
 		Titulo    string `json:"titulo"`
 		URL       string `json:"url"`
+		Concluida bool   `json:"concluida"`
 	} `json:"aulas"`
 }
 
@@ -211,12 +216,12 @@ func postCronograma(w http.ResponseWriter, r *http.Request) {
 		if a.Ordem == 0 {
 			a.Ordem = i + 1
 		}
-		_, err := tx.Exec(`INSERT INTO aulas(curso_id,semana,dia,ordem,materia,professor,titulo,url) VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(curso_id,semana,dia,titulo) DO UPDATE SET ordem=excluded.ordem,
-			 materia=COALESCE(NULLIF(excluded.materia,''),materia),
+		_, err := tx.Exec(`INSERT INTO aulas(curso_id,semana,dia,ordem,materia,professor,titulo,url,concluida) VALUES(?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(curso_id,semana,dia,titulo) DO UPDATE SET ordem=excluded.ordem, concluida=excluded.concluida,
+			 materia=COALESCE(NULLIF(materia,''),NULLIF(excluded.materia,'')),
 			 professor=COALESCE(NULLIF(excluded.professor,''),professor),
 			 url=COALESCE(NULLIF(excluded.url,''),url)`,
-			id, a.Semana, a.Dia, a.Ordem, strings.TrimSpace(a.Materia), strings.TrimSpace(a.Professor), strings.TrimSpace(a.Titulo), a.URL)
+			id, a.Semana, a.Dia, a.Ordem, strings.TrimSpace(a.Materia), strings.TrimSpace(a.Professor), strings.TrimSpace(a.Titulo), a.URL, a.Concluida)
 		if err == nil {
 			n++
 		}
@@ -230,7 +235,7 @@ func postCronograma(w http.ResponseWriter, r *http.Request) {
 
 func getCursos(w http.ResponseWriter, r *http.Request) {
 	l, err := linhas(db.Query(`SELECT c.id,c.nome,c.url,
-		COUNT(a.id) AS aulas, COUNT(a.estudada_em) AS estudadas, MAX(a.semana) AS semanas
+		COUNT(a.id) AS aulas, SUM(a.estudada_em IS NOT NULL OR a.concluida=1) AS estudadas, MAX(a.semana) AS semanas
 		FROM cursos c LEFT JOIN aulas a ON a.curso_id=c.id GROUP BY c.id ORDER BY c.nome`))
 	if err != nil {
 		falha(w, err, 500)
@@ -273,8 +278,76 @@ func aulaPorURL(u string) (id int64, materia, titulo string, semana int) {
 	return
 }
 
+// aulaPorTitulo: no Prodez o cronograma não tem o link da aula, então liga pelo título.
+func aulaPorTitulo(titulo, cursoURL string) (id int64, materia, tit string, semana int) {
+	t := strings.TrimSpace(titulo)
+	if t == "" {
+		return
+	}
+	db.QueryRow(`SELECT a.id,COALESCE(a.materia,''),COALESCE(a.titulo,''),COALESCE(a.semana,0) FROM aulas a JOIN cursos c ON c.id=a.curso_id
+		WHERE (lower(a.titulo)=lower(?) OR lower(a.titulo) LIKE '%| '||lower(?))
+		ORDER BY (c.url=?) DESC, a.estudada_em IS NULL DESC, a.semana LIMIT 1`, t, t, cursoURL).Scan(&id, &materia, &tit, &semana)
+	return
+}
+
+func postVincularAula(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		URL      string `json:"url"`
+		Titulo   string `json:"titulo"`
+		Materia  string `json:"materia"`
+		CursoURL string `json:"curso_url"`
+	}
+	if err := lerJSON(r, &b); err != nil {
+		falha(w, err, 400)
+		return
+	}
+	id, mat, tit, sem := aulaPorURL(b.URL)
+	if id == 0 {
+		id, mat, tit, sem = aulaPorTitulo(b.Titulo, b.CursoURL)
+	}
+	if id == 0 {
+		responder(w, map[string]any{"encontrada": false})
+		return
+	}
+	// a página da aula mostra a matéria de verdade ("Direito Penal" em vez de "Conhecimentos Específicos")
+	if m := strings.TrimSpace(b.Materia); m != "" {
+		mat = m
+	}
+	db.Exec(`UPDATE aulas SET url=?, materia=? WHERE id=?`, b.URL, mat, id)
+	responder(w, map[string]any{"encontrada": true, "id": id, "materia": mat, "titulo": tit, "semana": sem})
+}
+
+func postDiagnostico(w http.ResponseWriter, r *http.Request) {
+	var b map[string]any
+	if err := lerJSON(r, &b); err != nil {
+		falha(w, err, 400)
+		return
+	}
+	pasta := filepath.Join(dadosDir, "diagnostico")
+	os.MkdirAll(pasta, 0o755)
+	nome := time.Now().Format("2006-01-02_15h04m05s") + ".txt"
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "URL: %v\nTítulo: %v\nData: %v\n\n== ARQUIVOS QUE A PÁGINA CARREGOU ==\n", b["url"], b["titulo"], b["quando"])
+	for _, k := range []string{"capturados", "recursos"} {
+		if l, ok := b[k].([]any); ok {
+			for _, u := range l {
+				fmt.Fprintln(&sb, u)
+			}
+		}
+	}
+	fmt.Fprintf(&sb, "\n== ESTRUTURA DA PÁGINA ==\n%v\n", b["arvore"])
+	if err := os.WriteFile(filepath.Join(pasta, nome), []byte(sb.String()), 0o644); err != nil {
+		falha(w, err, 500)
+		return
+	}
+	responder(w, map[string]any{"ok": true, "arquivo": filepath.Join(pasta, nome)})
+}
+
 func getAulaPorURL(w http.ResponseWriter, r *http.Request) {
 	id, mat, tit, sem := aulaPorURL(r.URL.Query().Get("url"))
+	if id == 0 {
+		id, mat, tit, sem = aulaPorTitulo(r.URL.Query().Get("titulo"), "")
+	}
 	if id == 0 {
 		responder(w, map[string]any{"encontrada": false})
 		return
@@ -332,6 +405,9 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 		nome = cab.Filename
 	}
 	aulaID, matAula, _, semana := aulaPorURL(r.FormValue("aula_url"))
+	if aulaID == 0 {
+		aulaID, matAula, _, semana = aulaPorTitulo(r.FormValue("aula_titulo"), "")
+	}
 	if materia == "" {
 		materia = matAula
 	}
@@ -402,7 +478,11 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	db.Exec(`INSERT INTO arquivos_fts(rowid,nome,materia,texto) VALUES(?,?,?,?)`, id, base+ext, materia, texto)
-	responder(w, map[string]any{"ok": true, "id": id, "caminho": filepath.ToSlash(rel), "caracteres": len(texto)})
+	nq := 0
+	if tipo == "Exercícios" && texto != "" {
+		nq, _ = extrairDoArquivo(id, false) // já monta as questões para o banco de questões
+	}
+	responder(w, map[string]any{"ok": true, "id": id, "caminho": filepath.ToSlash(rel), "caracteres": len(texto), "questoes": nq})
 }
 
 // moverArquivo: rename falha entre partições; aí copia.
@@ -466,7 +546,7 @@ func getMaterias(w http.ResponseWriter, r *http.Request) {
 		SUM(arquivos) AS arquivos, SUM(videos) AS videos, SUM(aulas) AS aulas, SUM(estudadas) AS estudadas FROM (
 		  SELECT materia, COUNT(*) arquivos, 0 videos, 0 aulas, 0 estudadas FROM arquivos GROUP BY materia
 		  UNION ALL SELECT materia, 0, COUNT(*), 0, 0 FROM videos WHERE finalizado=1 GROUP BY materia
-		  UNION ALL SELECT materia, 0, 0, COUNT(*), COUNT(estudada_em) FROM aulas WHERE materia<>'' GROUP BY materia
+		  UNION ALL SELECT materia, 0, 0, COUNT(*), SUM(estudada_em IS NOT NULL OR concluida=1) FROM aulas WHERE materia<>'' GROUP BY materia
 		) GROUP BY materia ORDER BY materia`))
 	if err != nil {
 		falha(w, err, 500)

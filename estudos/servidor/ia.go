@@ -36,14 +36,9 @@ func postIA(w http.ResponseWriter, r *http.Request) {
 		falha(w, fmt.Errorf("pergunta vazia"), 400)
 		return
 	}
-	chave := getConfig("gemini_chave")
-	if chave == "" {
+	if getConfig("gemini_chave") == "" {
 		falha(w, fmt.Errorf("configure sua chave gratuita do Gemini em Configurações"), 400)
 		return
-	}
-	modelo := getConfig("gemini_modelo")
-	if modelo == "" {
-		modelo = modeloPadrao
 	}
 
 	// Monta o contexto com os materiais do próprio pendrive.
@@ -74,47 +69,74 @@ func postIA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	type parte struct {
-		Text string `json:"text"`
-	}
-	type conteudo struct {
-		Role  string  `json:"role"`
-		Parts []parte `json:"parts"`
-	}
-	var conts []conteudo
+	var conts []conteudoIA
 	for _, h := range b.Historico {
 		papel := "user"
 		if h.Papel == "ia" {
 			papel = "model"
 		}
-		conts = append(conts, conteudo{papel, []parte{{h.Texto}}})
+		conts = append(conts, conteudoIA{papel, []parteIA{{h.Texto}}})
 	}
 	pergunta := b.Pergunta
 	if ctx.Len() > 0 {
 		pergunta = "MATERIAL DO ALUNO:\n" + ctx.String() + "\n---\nPERGUNTA: " + b.Pergunta
 	}
-	conts = append(conts, conteudo{"user", []parte{{pergunta}}})
+	conts = append(conts, conteudoIA{"user", []parteIA{{pergunta}}})
+	resposta, err := chamarGemini(instrucaoTutor, conts, false, 120*time.Second)
+	if err != nil {
+		falha(w, err, 502)
+		return
+	}
+	responder(w, map[string]any{"resposta": resposta, "fontes": fontes})
+}
 
-	corpo, _ := json.Marshal(map[string]any{
-		"systemInstruction": map[string]any{"parts": []parte{{instrucaoTutor}}},
+func cortar(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "\n[...texto cortado...]"
+}
+
+type parteIA struct {
+	Text string `json:"text"`
+}
+type conteudoIA struct {
+	Role  string    `json:"role"`
+	Parts []parteIA `json:"parts"`
+}
+
+// chamarGemini envia a conversa ao Gemini; comoJSON pede a resposta em JSON puro.
+func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time.Duration) (string, error) {
+	chave := getConfig("gemini_chave")
+	if chave == "" {
+		return "", fmt.Errorf("configure sua chave gratuita do Gemini em Configurações")
+	}
+	modelo := getConfig("gemini_modelo")
+	if modelo == "" {
+		modelo = modeloPadrao
+	}
+	corpoMap := map[string]any{
+		"systemInstruction": map[string]any{"parts": []parteIA{{sistema}}},
 		"contents":          conts,
-	})
+	}
+	if comoJSON {
+		corpoMap["generationConfig"] = map[string]any{"responseMimeType": "application/json", "temperature": 0.1}
+	}
+	corpo, _ := json.Marshal(corpoMap)
 	endpoint := "https://generativelanguage.googleapis.com/v1beta/models/" + url.PathEscape(modelo) + ":generateContent"
 	req, _ := http.NewRequest("POST", endpoint, bytes.NewReader(corpo))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", chave)
-	cli := &http.Client{Timeout: 120 * time.Second}
-	resp, err := cli.Do(req)
+	resp, err := (&http.Client{Timeout: limite}).Do(req)
 	if err != nil {
-		falha(w, fmt.Errorf("sem conexão com o Gemini (a IA precisa de internet): %v", err), 502)
-		return
+		return "", fmt.Errorf("sem conexão com o Gemini (a IA precisa de internet): %v", err)
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
 	var out struct {
 		Candidates []struct {
 			Content struct {
-				Parts []parte `json:"parts"`
+				Parts []parteIA `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 		Error *struct {
@@ -123,8 +145,7 @@ func postIA(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(raw, &out)
 	if out.Error != nil {
-		falha(w, fmt.Errorf("Gemini: %s", out.Error.Message), 502)
-		return
+		return "", fmt.Errorf("Gemini: %s", out.Error.Message)
 	}
 	var texto strings.Builder
 	for _, c := range out.Candidates {
@@ -133,15 +154,7 @@ func postIA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if texto.Len() == 0 {
-		falha(w, fmt.Errorf("o Gemini não retornou resposta (HTTP %d)", resp.StatusCode), 502)
-		return
+		return "", fmt.Errorf("o Gemini não retornou resposta (HTTP %d)", resp.StatusCode)
 	}
-	responder(w, map[string]any{"resposta": texto.String(), "fontes": fontes})
-}
-
-func cortar(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n] + "\n[...texto cortado...]"
+	return texto.String(), nil
 }

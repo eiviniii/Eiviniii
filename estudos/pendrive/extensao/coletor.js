@@ -40,7 +40,7 @@
     s = s.toLowerCase();
     let m = s.match(/(\d{1,5}):(\d{2})(?::(\d{2}))?/);
     if (m) return +m[1] * 60 + +m[2] + (m[3] ? Math.round(+m[3] / 60) : 0);
-    const h = s.match(/(\d+(?:[.,]\d+)?)\s*(h\b|hr|hora)/);
+    const h = s.match(/(\d+(?:[.,]\d+)?)\s*(h(?![a-zà-ú])|hr|hora)/);
     const mi = s.match(/(\d+)\s*(m\b|min)/);
     if (h || mi) return Math.round((h ? parseFloat(h[1].replace(',', '.')) * 60 : 0) + (mi ? +mi[1] : 0));
     const n = s.match(/\d+/);
@@ -74,7 +74,7 @@
 
   // ---------- PAINEL ----------
   const CAMPOS = {
-    tempo_hoje_min: { re: /(tempo|estud\w*|horas?)\s*(de\s*estudo\s*)?(de\s*)?(hoje|di[aá]ri[oa]|do\s*dia)|^hoje$/i, tipo: 'tempo' },
+    tempo_hoje_min: { re: /(tempo|estud\w*|horas?)\s*(de\s*estudo\s*)?(de\s*)?(hoje|di[aá]ri[oa]|do\s*dia)|^hoje\s*:/i, tipo: 'tempo' },
     tempo_total_min: { re: /(tempo|horas?)\s*(de\s*estudo\s*)?total|total\s*(de\s*)?(estudo|horas|tempo)|tempo\s*acumulado/i, tipo: 'tempo' },
     sequencia: { re: /sequ[eê]ncia|dias\s*seguidos|streak|ofensiva|dias\s*consecutivos/i, tipo: 'int' },
     questoes: { re: /quest[oõ]es(\s*(resolvidas|respondidas|feitas|realizadas))?$|^resolvidas$|total\s*de\s*quest/i, tipo: 'int' },
@@ -109,8 +109,16 @@
     return out;
   }
 
-  async function lerPainel() {
+  async function lerPainel(opc = {}) {
     const ap = await aprendidos();
+    // filtro de período (Prodez: Desde o início | Hoje | 07 dias...): os números salvos são sempre do total
+    let periodoErrado = false;
+    const desde = elementosComTexto(30).find(([, p]) => /^desde\s*o\s*in[ií]cio$/i.test(p));
+    const ativo = (el) => !!el.closest('.active,.ativo,.selected,.is-active,[aria-selected=true],[aria-pressed=true]') || /active|selected|ativo/i.test((el.parentElement?.className ?? '') + '');
+    if (desde && !ativo(desde[0])) {
+      if (opc.auto) periodoErrado = true; // na captura automática não mexe na tela
+      else { (desde[0].closest('button,a,[role=tab],li') || desde[0]).click(); await new Promise((r) => setTimeout(r, 1500)); }
+    }
     const dados = {};
     const achados = {};
     const textos = elementosComTexto(60);
@@ -120,13 +128,15 @@
         if (el) { dados[campo] = def.tipo === 'tempo' ? minutos(txt(el)) : inteiro(txt(el)); achados[campo] = 'ensinado'; continue; }
       }
       for (const [el, p] of textos) {
-        if (!def.re.test(p.replace(/[:\s]+$/, ''))) continue;
+        if (!def.re.test(campo === 'tempo_hoje_min' ? p : p.replace(/[:\s]+$/, ''))) continue;
         const v = valorPerto(el, def.tipo);
         if (v != null) { dados[campo] = v; achados[campo] = p; break; }
       }
     }
-    dados.materias = lerDesempenhoMaterias(ap);
-    dados.topicos = lerTopicos(ap);
+    if (periodoErrado) { delete dados.questoes; delete dados.acertos; delete dados.erros; dados.materias = []; dados.topicos = []; return { dados, achados }; }
+    const secsTopicos = secoesTopicos(ap);
+    dados.materias = lerDesempenhoMaterias(ap, secsTopicos);
+    dados.topicos = lerTopicos(secsTopicos);
     return { dados, achados };
   }
 
@@ -143,7 +153,7 @@
     return { percentual: porcento(t), acertos: acertos != null ? +acertos : null, erros: erros != null ? +erros : null };
   }
 
-  function lerDesempenhoMaterias(ap) {
+  function lerDesempenhoMaterias(ap, secsTopicos = []) {
     const vistos = new Map();
     // 1) seção ensinada: cada filho é uma matéria
     if (ap.secao_materias) {
@@ -156,7 +166,10 @@
     }
     // 2) heurística: um texto "NN%" ou uma barra de progresso perto de um nome
     const alvos = [];
-    for (const [el, p] of elementosComTexto(12)) if (/^\d{1,3}(?:[.,]\d+)?\s*%$/.test(p)) alvos.push(el);
+    const ehPct = (el) => el.childElementCount <= 3 && /^\d{1,3}(?:[.,]\d+)?%$/.test(txt(el).replace(/\s+/g, ''));
+    for (const el of document.body.querySelectorAll('*')) {
+      if (ehPct(el) && ![...el.children].some(ehPct) && visivel(el)) alvos.push(el);
+    }
     document.querySelectorAll('[role=progressbar][aria-valuenow], progress').forEach((el) => alvos.push(el));
     for (const alvo of alvos) {
       let el = alvo;
@@ -166,7 +179,7 @@
         if (t.split('\n').some((l) => Object.values(CAMPOS).some((c) => c.re.test(l)))) break;
         const nome = nomeDaLinha(t);
         if (!nome) continue;
-        if (secaoTopicos(el)) break; // não confundir com a lista de tópicos
+        if (secsTopicos.some((s) => s.contains(el))) break; // não confundir com a lista de tópicos
         const item = { nome, ...linhaParaItem(t) };
         if (item.percentual == null) item.percentual = +(alvo.getAttribute('aria-valuenow') ?? alvo.value ?? NaN) || null;
         if (item.percentual != null && !vistos.has(nome)) vistos.set(nome, item);
@@ -174,14 +187,6 @@
       }
     }
     return [...vistos.values()].slice(0, 40);
-  }
-
-  function secaoTopicos(el) {
-    for (let p = el; p && p !== document.body; p = p.parentElement) {
-      const h = p.querySelector?.('h1,h2,h3,h4,h5,h6,header,[class*=title],[class*=titulo]');
-      if (h && /t[oó]picos?|assuntos?|pontos\s*fracos|mais\s*erra/i.test(txt(h).slice(0, 80))) return p;
-    }
-    return null;
   }
 
   function linhasDaSecao(sec) {
@@ -195,30 +200,47 @@
     return [...alvo.children].filter((c) => /\d/.test(txt(c)));
   }
 
-  function lerTopicos(ap) {
-    let secs = [];
-    if (ap.secao_topicos) { const s = document.querySelector(ap.secao_topicos); if (s) secs = [s]; }
-    if (!secs.length) {
-      for (const [el, p] of elementosComTexto(80)) {
-        if (/t[oó]picos?.*(err|fraco|aten|revis|melhorar)|(mais|maior).*err|assuntos?.*(err|fraco|aten|revis)|pontos\s*fracos/i.test(p)) {
-          let c = el;
-          for (let i = 0; i < 5 && c.parentElement; i++) { c = c.parentElement; if (linhasDaSecao(c).length >= 2) break; }
-          secs.push(c);
-        }
+  const RE_TIT_TOPICOS = /t[oó]picos?.*(err|fraco|aten|revis|melhorar)|(mais|maior).*err|assuntos?.*(err|fraco|aten|revis)|pontos\s*fracos/i;
+  const RE_CONTAGEM = /^(\d+)\s*\|\s*(\d+)$|^(\d+)\s*erros?$/i;
+  const ehContagem = (el) => el.childElementCount <= 4 && RE_CONTAGEM.test(txt(el).replace(/\s+/g, ' ').replace(/\s*\|\s*/g, ' | ').trim());
+
+  function secoesTopicos(ap) {
+    if (ap.secao_topicos) { const s = document.querySelector(ap.secao_topicos); if (s) return [s]; }
+    const secs = [];
+    for (const [el, p] of elementosComTexto(80)) {
+      if (!RE_TIT_TOPICOS.test(p)) continue;
+      let c = el;
+      for (let i = 0; i < 6 && c.parentElement; i++) {
+        c = c.parentElement;
+        if ([...c.querySelectorAll('*')].filter(ehContagem).length >= 2 || linhasDaSecao(c).length >= 3) break;
+      }
+      secs.push(c);
+    }
+    return secs;
+  }
+
+  function lerTopicos(secs) {
+    const out = [];
+    for (const sec of secs) {
+      const ancoras = [...sec.querySelectorAll('*')].filter((e) => ehContagem(e) && ![...e.children].some(ehContagem));
+      const linhasSec = ancoras.length >= 2
+        ? ancoras.map((a) => { let r = a; while (r.parentElement && r.parentElement !== sec && [...r.parentElement.querySelectorAll('*')].filter((e) => ancoras.includes(e)).length === 1) r = r.parentElement; return [r, a]; })
+        : linhasDaSecao(sec).map((r) => [r, null]);
+      for (const [linha, ancora] of linhasSec) {
+        const ls = linhas(linha).map((l) => l.replace(/\s+/g, ' '));
+        if (!ls.length || ls.join(' ').length > 400) continue;
+        const nome = ls.find((l) => /[a-zà-ú]{3}/i.test(l) && !RE_TIT_TOPICOS.test(l) && !/^(erros?|acertos?|quest|selecionar)/i.test(l));
+        if (!nome) continue;
+        const cont = ancora ? txt(ancora).replace(/\s+/g, ' ').replace(/\s*\|\s*/g, ' | ').trim().match(RE_CONTAGEM) : null;
+        let acertos = null, erros = null;
+        if (cont?.[1] != null) { acertos = +cont[1]; erros = +cont[2]; }
+        else if (cont?.[3] != null) erros = +cont[3];
+        else { const t = ls.join(' '); const m = t.match(/(\d+)\s*erros?/i) || t.match(/erros?\D{0,3}(\d+)/i); erros = m ? +m[1] : null; }
+        const pct = acertos != null && acertos + erros > 0 ? Math.round((acertos / (acertos + erros)) * 100) : porcento(ls.join(' '));
+        out.push({ topico: nome.replace(/\d+(?:[.,]\d+)?\s*%/g, '').trim(), materia: '', erros, acertos, percentual: pct });
       }
     }
-    const out = [];
-    for (const sec of secs) for (const linha of linhasDaSecao(sec)) {
-      const ls = linhas(linha).map((l) => l.replace(/\s+/g, ' '));
-      if (!ls.length || ls.join(' ').length > 300) continue;
-      const nomes = ls.filter((l) => /[a-zà-ú]{3}/i.test(l) && !/^\d/.test(l) && !/^(erros?|acertos?|quest)/i.test(l))
-        .map((l) => l.replace(/\d+(?:[.,]\d+)?\s*%|\b\d+\s*(erros?|acertos?|quest\w*)\b/gi, '').trim()).filter((l) => l.length >= 3);
-      if (!nomes.length) continue;
-      const t = ls.join(' ');
-      const erros = (t.match(/(\d+)\s*erros?/i) || t.match(/erros?\D{0,3}(\d+)/i) || [])[1];
-      out.push({ topico: nomes[0], materia: nomes[1] || '', erros: erros != null ? +erros : inteiro(t.replace(/\d+(?:[.,]\d+)?\s*%/g, '')), percentual: porcento(t) });
-    }
-    const unicos = new Map(out.map((o) => [o.topico + '|' + o.materia, o]));
+    const unicos = new Map(out.map((o) => [o.topico, o]));
     return [...unicos.values()].slice(0, 60);
   }
 
@@ -226,24 +248,45 @@
   const ehDia = (s) => { const t = (s || '').trim(); if (t.length > 40) return null; for (const [nome, re] of DIAS) if (re.test(t)) return nome; return null; };
   const ehSemana = (s) => { const t = (s || '').trim(); if (t.length > 40) return null; const m = t.match(RE_SEMANA); return m ? +m[2] : null; };
   const RE_AULA = /\b(aula|videoaula|v[ií]deo\s*aula)\b\s*(n[ºo°]?\s*)?\d*/i;
+  const RE_PIPE = /^[^|]{2,90}\s\|\s\S.{2,}/; // "Língua Portuguesa | Apresentação da Disciplina" (Prodez)
   const RE_PROF = /\bprof(\.|[ºª]|essor|essora|a\.)?\s*[:\-]?\s*([A-ZÀ-Ú][\wÀ-ú.'\- ]{2,60})/;
-  const RE_IGNORAR = /^(\d+\s*(min|minutos|h)|\d{1,2}:\d{2}(:\d{2})?|assistid[ao]|conclu[ií]d[ao]|pendente|n[aã]o\s*iniciad[ao]|em\s*andamento|novo|ver\s*aula|assistir|iniciar|continuar|\d+%|\d+\s*\/\s*\d+)$/i;
+  const RE_NOME_PESSOA = /^[A-ZÀ-Ú][a-zà-ú'’.]+(\s+(d[aeo]s?|e|[A-ZÀ-Ú][a-zà-ú'’.]+)){1,5}$/;
+  const RE_IGNORAR = /^(\d+\s*(min|minutos|h)|\d{1,2}:\d{2}(:\d{2})?|assistid[ao]|conclu[ií]d[ao]|pendente|n[aã]o\s*iniciad[ao]|em\s*andamento|novo|ver\s*aula|assistir|iniciar|continuar|\d+%|\d+\s*\/\s*\d+|\d+\s*aulas?)$/i;
+  const ehCandidato = (p) => p.length <= 250 && (RE_PIPE.test(p) || RE_AULA.test(p));
+
+  function cursoBase() {
+    // /cursos/<id>/semana/<id> e /cursos/<id>/aula/<id> pertencem ao mesmo curso
+    const m = location.pathname.match(/^(.*?\/cursos?\/[^/]+)/i);
+    return location.origin + (m ? m[1] : location.pathname);
+  }
+
+  function concluidaNaPlataforma(card) {
+    if (card.querySelector('input[type=checkbox]:checked,[aria-checked=true]')) return true;
+    return [...card.querySelectorAll('*')].slice(0, 40).some((e) => /(^|[\s_-])(checked|is-checked|conclu\w*|completed?|done|assistid\w*)($|[\s_-])/i.test(e.className?.baseVal ?? e.className ?? ''));
+  }
 
   function partesDaAula(card) {
     const ls = linhas(card).filter((l) => !RE_IGNORAR.test(l) && !ehDia(l) && !ehSemana(l));
-    let professor = '';
-    const iProf = ls.findIndex((l) => RE_PROF.test(l) || /^prof/i.test(l));
-    if (iProf >= 0) professor = (ls[iProf].match(RE_PROF)?.[0] || ls[iProf]).trim();
-    const resto = ls.filter((_, i) => i !== iProf);
-    let iTit = resto.findIndex((l) => RE_AULA.test(l));
-    if (iTit < 0) iTit = resto.length > 1 ? 1 : 0;
-    const titulo = (resto[iTit] || '').trim();
-    // matéria: primeira linha que não é o título; se o título vier como "Português - Aula 3", separa
-    let materia = resto.find((l, i) => i !== iTit && l.length <= 80 && /[a-zà-ú]{3}/i.test(l)) || '';
-    if (!materia) { const m = titulo.match(/^(.{3,60}?)\s*[-–|:]\s*(aula|videoaula)/i); if (m) materia = m[1]; }
+    let professor = '', materia = '', titulo = '';
+    const iPipe = ls.findIndex((l) => RE_PIPE.test(l));
+    if (iPipe >= 0) {
+      const [m, ...t] = ls[iPipe].split(/\s+\|\s+/);
+      materia = m; titulo = t.join(' | ');
+      professor = ls.find((l, i) => i !== iPipe && (RE_PROF.test(l) || RE_NOME_PESSOA.test(l))) || '';
+    } else {
+      const iProf = ls.findIndex((l) => RE_PROF.test(l) || /^prof/i.test(l));
+      if (iProf >= 0) professor = (ls[iProf].match(RE_PROF)?.[0] || ls[iProf]).trim();
+      const resto = ls.filter((_, i) => i !== iProf);
+      let iTit = resto.findIndex((l) => RE_AULA.test(l));
+      if (iTit < 0) iTit = resto.length > 1 ? 1 : 0;
+      titulo = (resto[iTit] || '').trim();
+      materia = resto.find((l, i) => i !== iTit && l.length <= 80 && /[a-zà-ú]{3}/i.test(l) && !RE_NOME_PESSOA.test(l)) || '';
+      if (!materia) { const m = titulo.match(/^(.{3,60}?)\s*[-–|:]\s*(aula|videoaula)/i); if (m) materia = m[1]; }
+      if (!professor) professor = resto.find((l, i) => i !== iTit && l !== materia && RE_NOME_PESSOA.test(l)) || '';
+    }
     const link = card.tagName === 'A' ? card : card.querySelector('a[href]') || card.closest('a[href]');
     const href = link?.href && !/^javascript:|#$/.test(link.getAttribute('href') || '') ? link.href : '';
-    return { titulo, materia: materia.replace(/\s*[-–|:]\s*$/, ''), professor, url: href };
+    return { titulo: titulo.trim(), materia: materia.replace(/\s*[-–|:]\s*$/, '').trim(), professor: professor.trim(), url: href, concluida: concluidaNaPlataforma(card) };
   }
 
   function cardsDeAula(ap) {
@@ -251,22 +294,22 @@
       const l = [...document.querySelectorAll(ap.card_aula)].filter(visivel);
       if (l.length) return l;
     }
-    // menor elemento que contém "Aula N", subindo até o "card" que não contém outra aula
+    const cands = elementosComTexto(250).filter(([, p]) => ehCandidato(p)).map(([el]) => el);
+    // se há linhas "Matéria | Título", elas mandam (evita pegar "Apresentação da aula" solto)
+    const comPipe = cands.filter((el) => RE_PIPE.test(proprioTexto(el)));
+    const base = comPipe.length >= 2 ? comPipe : cands;
     const cards = new Set();
-    for (const [el, p] of elementosComTexto(200)) {
-      if (!RE_AULA.test(p)) continue;
+    for (const el of base) {
       let c = el;
       while (c.parentElement && c.parentElement !== document.body) {
         const pai = c.parentElement;
-        const t = txt(pai);
-        if (t.length > 500) break;
-        if ((t.match(new RegExp(RE_AULA.source, 'gi')) || []).length > 1) break;
-        if ([...pai.querySelectorAll('*')].some((x) => x !== c && !c.contains(x) && (ehDia(proprioTexto(x)) || ehSemana(proprioTexto(x))))) break;
+        if (txt(pai).length > 600) break;
+        if (base.some((o) => o !== el && pai.contains(o))) break;
+        if ([...pai.querySelectorAll('*')].some((x) => !c.contains(x) && (ehDia(proprioTexto(x)) || ehSemana(proprioTexto(x))))) break;
         c = pai;
       }
       cards.add(c);
     }
-    // remove cards que estão dentro de outros
     return [...cards].filter((c) => ![...cards].some((o) => o !== c && o.contains(c)));
   }
 
@@ -276,7 +319,8 @@
     return sel ? ehSemana(proprioTexto(sel)) : null;
   }
 
-  async function lerCronograma(semanaForcada = null) {
+  async function lerCronograma(opc = {}) {
+    if (typeof opc === 'number') opc = { semana: opc };
     const ap = await aprendidos();
     const todos = [...document.body.querySelectorAll('*')];
     const pos = new Map(todos.map((e, i) => [e, i]));
@@ -289,25 +333,47 @@
     }
     const anterior = (lista, i) => { let r = null; for (const m of lista) { if (m[0] < i) r = m; else break; } return r; };
     const aulas = [];
-    cardsDeAula(ap).forEach((card) => {
+    cardsDeAula(ap).forEach((card, ordem) => {
       const i = pos.get(card);
       const a = partesDaAula(card);
       if (!a.titulo) return;
       const dentroDia = marcDia.find((m) => card.contains(m[2]));
-      const dia = dentroDia?.[1] || anterior(marcDia, i)?.[1] || '';
-      let semana = semanaForcada;
+      const dia = dentroDia?.[1] || anterior(marcDia, i)?.[1] || opc.dia || '';
+      let semana = opc.semana;
       if (semana == null) {
         const dentroSem = marcSem.find((m) => card.contains(m[2]));
-        const ms = dentroSem || anterior(marcSem, i);
-        semana = ms ? (ativoNoGrupo(ms[2]) ?? ms[1]) : 1;
+        const ms = dentroSem || anterior(marcSem, i) || marcSem[0];
+        semana = ms ? (ativoNoGrupo(ms[2]) ?? ms[1]) : 0;
       }
-      aulas.push({ semana, dia, ...a });
+      aulas.push({ semana, dia, ordem: ordem + 1, ...a });
     });
-    const titulo = txt(document.querySelector('h1')) || document.title;
-    return { curso: { nome: titulo.slice(0, 120), url: location.origin + location.pathname }, aulas, semanas: [...new Set(marcSem.map((m) => m[1]))] };
+    const h1 = txt(document.querySelector('h1')).split('\n')[0];
+    return { curso: { nome: (h1 || document.title).slice(0, 120), url: cursoBase() }, aulas, semanas: [...new Set(marcSem.map((m) => m[1]))] };
   }
 
-  // clica em cada aba/acordeão "Semana N" e lê tudo
+  // Página do curso com cards "Semana 01 — 20 aulas", "Informática (BÔNUS) — 20 aulas"...
+  function listarModulos() {
+    const contadores = elementosComTexto(30).filter(([, p]) => /^\d+\s*aulas?$/i.test(p)).map(([el]) => el);
+    const mods = [];
+    for (const cont of contadores) {
+      let c = cont;
+      while (c.parentElement && c.parentElement !== document.body && !contadores.some((o) => o !== cont && c.parentElement.contains(o))) c = c.parentElement;
+      const clicavel = cont.closest('a[href],button,[role=button],[role=link]') || c;
+      const rotulo = linhas(c).find((l) => /[a-zà-ú]{3}/i.test(l) && !/^\d+\s*aulas?$/i.test(l)) || '';
+      if (!rotulo) continue;
+      mods.push({ rotulo: rotulo.replace(/\s+/g, ' '), semana: ehSemana(rotulo) ?? 0, aulas: inteiro(txt(cont)), href: clicavel.tagName === 'A' ? clicavel.href : '' });
+    }
+    return mods;
+  }
+  function clicarModulo(i) {
+    const contadores = elementosComTexto(30).filter(([, p]) => /^\d+\s*aulas?$/i.test(p)).map(([el]) => el);
+    const el = contadores[i];
+    if (!el) return false;
+    (el.closest('a[href],button,[role=button],[role=link]') || el.parentElement || el).click();
+    return true;
+  }
+
+  // abas/sanfonas "Semana N" na mesma página
   async function lerTodasSemanas() {
     const vistos = new Set();
     const alvos = [];
@@ -321,7 +387,7 @@
     for (const [n, el] of alvos) {
       (el.closest('button,a,[role=tab],summary,[onclick],li') || el).click();
       await new Promise((r) => setTimeout(r, 1500));
-      const r = await lerCronograma(n);
+      const r = await lerCronograma({ semana: n });
       curso = r.curso;
       r.aulas.forEach((a) => todas.set(`${a.semana}|${a.dia}|${a.titulo}`, a));
     }
@@ -336,17 +402,26 @@
     if (/apresenta|slide|aula\s*em\s*pdf|material\s*(da|de)\s*aula|resumo|pdf\s*da\s*aula|teoria/.test(s)) return 'Apresentação';
     return null;
   }
-  const RE_ARQUIVO = /\.(pdf|pptx?|docx?|xlsx?|png|jpe?g|zip)(\?|#|$)/i;
+  const RE_ARQUIVO = /\.(pdf|pptx?|docx?|xlsx?|png|jpe?g|webp|zip)(\?|#|$)/i;
+  const RE_URL_ARQUIVO = /\.(pdf|pptx?|docx?|png|jpe?g|webp)(\?|#|$)|\/(files?|arquivos?|materia(l|is)|uploads?|storage|download)\b|amazonaws|cloudfront|googleapis|blob\.core|digitaloceanspaces|r2\.dev/i;
+  const RE_URL_LIXO = /\.(js|css|woff2?|ttf|svg|ico|map)(\?|$)|google-analytics|googletagmanager|facebook|hotjar|clarity|sentry|\/avatar|logo|icon|sprite|favicon|thumb/i;
 
-  function lerMateriais() {
-    let area = null;
-    for (const [el, p] of elementosComTexto(80)) {
-      if (/materia(l|is)\s*(complementar|de\s*apoio|da\s*aula)|anexos?|downloads?|arquivos?\s*(da\s*aula)?$/i.test(p)) {
-        let c = el;
-        for (let i = 0; i < 5 && c.parentElement; i++) { c = c.parentElement; if (c.querySelector('a[href]')) break; }
-        area = c; break;
-      }
+  function dadosDaAula() {
+    // Prodez: h1 = matéria ("Direito Penal"), logo abaixo = título da aula ("Lei Penal no Tempo e Espaço")
+    const h1 = document.querySelector('h1');
+    let materia = '', titulo = '';
+    if (h1) {
+      materia = txt(h1).split('\n')[0];
+      let prox = h1.nextElementSibling;
+      while (prox && !txt(prox)) prox = prox.nextElementSibling;
+      if (!prox) { const pai = h1.parentElement; const ls = linhas(pai); titulo = ls[ls.indexOf(materia) + 1] || ''; }
+      else titulo = linhas(prox)[0] || '';
     }
+    if (!titulo || titulo.length > 150) { titulo = materia; materia = ''; }
+    return { materia: materia.slice(0, 80), titulo: (titulo || document.title).slice(0, 150) };
+  }
+
+  function lerLinks(area) {
     const links = [...(area || document).querySelectorAll('a[href], [data-href], [data-url], [download]')];
     const vistos = new Set();
     const itens = [];
@@ -355,7 +430,6 @@
       if (!href || /^javascript:|^mailto:/i.test(href) || href.split('#')[0] === location.href.split('#')[0]) continue;
       let rotulo = [txt(a), a.title, a.getAttribute('aria-label'), a.getAttribute('download')].filter(Boolean).join(' ');
       if (!tipoMaterial(rotulo)) {
-        // link genérico ("Baixar", ícone): usa o texto do bloco que contém só este link
         let c = a.parentElement;
         while (c && c !== document.body && c.querySelectorAll('a[href]').length === 1 && txt(c).length < 200) { rotulo += ' ' + txt(c); c = c.parentElement; }
       }
@@ -366,8 +440,119 @@
       vistos.add(href);
       itens.push({ url: href, nome: (txt(a).replace(/\n/g, ' ') || a.getAttribute('download') || decodeURIComponent(href.split('/').pop().split('?')[0])).slice(0, 120), tipo: tipo || 'Outros' });
     }
-    const titulo = txt(document.querySelector('h1')) || document.title;
-    return { itens, titulo: titulo.slice(0, 150), aula_url: location.href, achouArea: !!area };
+    return itens;
+  }
+
+  function areaMateriais() {
+    for (const [el, p] of elementosComTexto(80)) {
+      if (/materia(l|is)\s*(complementar(es)?|de\s*apoio|da\s*aula)|anexos?$|downloads?$|arquivos?\s*(da\s*aula)?$/i.test(p)) {
+        let c = el;
+        for (let i = 0; i < 5 && c.parentElement; i++) { c = c.parentElement; if (linhas(c).length >= 2) break; }
+        return c;
+      }
+    }
+    return null;
+  }
+
+  // botões que abrem o arquivo num visualizador (Prodez: "Apresentação", "Exercícios" e a aba "MAPA MENTAL")
+  function gatilhosMateriais(area) {
+    const out = [];
+    const vistos = new Set();
+    const add = (el, tipo, nome) => {
+      const alvo = el.closest('a,button,[role=button],[role=tab],li') || el;
+      if (vistos.has(alvo)) return; vistos.add(alvo); out.push({ el: alvo, tipo, nome });
+    };
+    if (area) for (const [el, p] of elementosComTexto(80)) {
+      if (area.contains(el) && !/materia(l|is)\s*complementar/i.test(p) && tipoMaterial(p)) add(el, tipoMaterial(p), p);
+    }
+    for (const [el, p] of elementosComTexto(30)) if (/^mapas?\s*menta(l|is)$/i.test(p) && !(area && area.contains(el))) add(el, 'Mapa mental', 'Mapa mental');
+    return out;
+  }
+
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const recursos = () => performance.getEntriesByType('resource').map((e) => e.name);
+  // pega só o que entrou depois de "antes" (pelo contador, não pelo nome: o mesmo arquivo pode ser aberto de novo)
+  const totalMain = () => +(document.documentElement.dataset.estudosTotal || 0);
+  const novosMain = (antes) => { const l = capturadosMain(); const n = totalMain() - antes; return n > 0 ? l.slice(-Math.min(n, l.length)) : []; };
+  const capturadosMain = () => { try { return JSON.parse(document.documentElement.dataset.estudosUrls || '[]'); } catch { return []; } };
+
+  function urlsNoVisualizador() {
+    const urls = [];
+    document.querySelectorAll('iframe[src],embed[src],object[data],a[download][href],a[href]').forEach((e) => {
+      const u = e.src || e.data || e.href;
+      if (u && (e.tagName !== 'A' || e.hasAttribute('download') || RE_ARQUIVO.test(u)) && !/^javascript:/i.test(u) && visivel(e)) urls.push(u);
+    });
+    return urls;
+  }
+
+  function fecharVisualizador() {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    const fechar = [...document.querySelectorAll('button,[role=button],[aria-label],[title]')].filter(visivel)
+      .find((b) => /fechar|close/i.test([b.getAttribute('aria-label'), b.title, b.className?.baseVal ?? b.className, txt(b)].join(' ')) || /^[×✕x]$/i.test(txt(b)));
+    fechar?.click();
+  }
+
+  async function lerMateriais(opc = {}) {
+    const area = areaMateriais();
+    const itens = lerLinks(area);
+    const aula = dadosDaAula();
+    if (opc.clicar) {
+      for (const g of gatilhosMateriais(area)) {
+        performance.setResourceTimingBufferSize?.(5000);
+        const antesRec = recursos().length;
+        const antesMain = totalMain();
+        const antesViz = new Set(urlsNoVisualizador());
+        document.documentElement.dataset.estudosCaptura = '1';
+        g.el.click();
+        let achadas = [];
+        for (let t = 0; t < 16 && !achadas.length; t++) {
+          await espera(500);
+          const novas = [...novosMain(antesMain),
+            ...urlsNoVisualizador().filter((u) => !antesViz.has(u)),
+            ...recursos().slice(antesRec)];
+          achadas = [...new Set(novas)].filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u) && u !== location.href);
+          // espera mais um pouco: um mapa pode ter várias páginas/imagens
+          if (achadas.length) { await espera(1200); achadas = [...new Set([...achadas, ...recursos().slice(antesRec).filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u))])]; }
+        }
+        delete document.documentElement.dataset.estudosCaptura;
+        const pdfs = achadas.filter((u) => /\.pdf(\?|#|$)|pdf/i.test(u));
+        const escolhidas = pdfs.length ? pdfs.slice(0, 3) : achadas.slice(0, 30);
+        escolhidas.forEach((u, k) => {
+          if (itens.some((x) => x.url === u)) return;
+          itens.push({ url: u, tipo: g.tipo, nome: `${g.tipo} - ${aula.titulo}${escolhidas.length > 1 ? ` (${k + 1})` : ''}` });
+        });
+        if (!escolhidas.length) itens.push({ url: '', tipo: g.tipo, nome: g.nome, falhou: true });
+        if (g.tipo === 'Mapa mental' || document.querySelector('[role=dialog],.modal.show,.modal-open')) { fecharVisualizador(); await espera(700); }
+      }
+    }
+    return { itens, titulo: aula.titulo, materia: aula.materia, aula_url: location.href, curso_url: cursoBase(), achouArea: !!area };
+  }
+
+  function clicarProximaAula() {
+    const b = elementosComTexto(30).find(([el, p]) => /^pr[oó]xim[ao]$/i.test(p) && visivel(el));
+    if (!b) return false;
+    (b[0].closest('a,button,[role=button]') || b[0]).click();
+    return true;
+  }
+
+  // relatório da estrutura da página para ajustar a leitura (não inclui senhas nem cookies)
+  function diagnostico() {
+    const nos = [];
+    const andar = (el, prof) => {
+      if (nos.length > 5000 || prof > 30) return;
+      for (const c of el.children) {
+        if (/^(SCRIPT|STYLE|NOSCRIPT|svg|path)$/i.test(c.tagName) || !visivel(c)) continue;
+        const cls = (c.className?.baseVal ?? c.className ?? '').toString().split(/\s+/).filter(Boolean).slice(0, 4).join('.');
+        const p = proprioTexto(c).slice(0, 100);
+        const extra = ['href', 'src', 'role', 'aria-label', 'title', 'type', 'download'].map((a) => c.getAttribute(a) ? `${a}=${c.getAttribute(a).slice(0, 150)}` : '').filter(Boolean);
+        if (c.type === 'checkbox') extra.push('checked=' + c.checked);
+        if (c.tagName === 'INPUT' && c.type === 'password') continue;
+        nos.push('  '.repeat(prof) + c.tagName.toLowerCase() + (c.id ? '#' + c.id : '') + (cls ? '.' + cls : '') + (extra.length ? ' [' + extra.join(' ') + ']' : '') + (p ? ' "' + p + '"' : ''));
+        andar(c, prof + 1);
+      }
+    };
+    andar(document.body, 0);
+    return { url: location.href, titulo: document.title, quando: new Date().toISOString(), recursos: recursos().filter((u) => !RE_URL_LIXO.test(u)).slice(-200), capturados: capturadosMain(), arvore: nos.join('\n') };
   }
 
   // ---------- MODO ENSINAR ----------
@@ -406,5 +591,5 @@
     return { dataUrl, tipo: r.headers.get('content-type') || '', disp: r.headers.get('content-disposition') || '', final: r.url };
   }
 
-  window.__estudos = { lerPainel, lerCronograma, lerTodasSemanas, lerMateriais, ensinar, baixarAqui };
+  window.__estudos = { lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui };
 })();

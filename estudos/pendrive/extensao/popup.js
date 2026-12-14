@@ -16,7 +16,8 @@ async function ocupado(botao, fn) {
 }
 
 const materiaEscolhida = () => $('#novaMateria').value.trim() || $('#materia').value;
-const metaAula = () => ({ materia: materiaEscolhida(), aula_url: aba.url, titulo: materiaisAchados?.titulo || aba.title });
+const metaAula = () => ({ materia: materiaEscolhida() || materiaisAchados?.materia || materiaisAchados?.aula?.materia || '', aula_url: aba.url, titulo: materiaisAchados?.titulo || aba.title });
+const ehProdez = (h) => /(^|\.)prodezconcursos\.com\.br$/.test(h);
 
 async function iniciar() {
   if (location.hash === '#opcoes') {
@@ -34,10 +35,10 @@ async function iniciar() {
 
   const host = aba?.url?.startsWith('http') ? new URL(aba.url).hostname : '';
   const { auto = {} } = await chrome.storage.local.get('auto');
-  $('#auto').checked = !!auto[host];
+  $('#auto').checked = auto[host] ?? ehProdez(host);
   $('#auto').onchange = async () => {
     const { auto = {} } = await chrome.storage.local.get('auto');
-    if ($('#auto').checked) auto[host] = true; else delete auto[host];
+    auto[host] = $('#auto').checked;
     await chrome.storage.local.set({ auto });
   };
 
@@ -50,18 +51,23 @@ async function iniciar() {
 }
 
 async function carregarMateriais(mostrarLista = true) {
-  const r = await enviar({ tipo: 'materiais' });
+  const r = await enviar({ tipo: 'materiais', clicar: mostrarLista });
   materiaisAchados = r;
   const sel = $('#materia');
-  const opcoes = [...new Set([r.aula?.materia, ...(r.materias || [])].filter(Boolean))];
-  sel.innerHTML = '<option value="">Matéria…</option>' + opcoes.map((m) => `<option ${m === r.aula?.materia ? 'selected' : ''}>${esc(m)}</option>`).join('');
-  if (r.aula?.encontrada) $('#st').textContent += ` · aula do cronograma: ${r.aula.titulo}`;
+  const opcoes = [...new Set((r.materias || []).filter(Boolean))];
+  sel.innerHTML = '<option value="">Matéria (automática)</option>' + opcoes.map((m) => `<option>${esc(m)}</option>`).join('');
+  const mat = r.materia || r.aula?.materia;
+  if (r.titulo) $('#infoAula').innerHTML = `📘 <b>${esc(mat || 'matéria?')}</b> — ${esc(r.titulo)}${r.aula?.encontrada ? ` · Semana ${r.aula.semana} do cronograma` : ''}`;
   if (!mostrarLista) return r;
   const tipos = ['Apresentação', 'Exercícios', 'Mapa mental', 'Outros'];
-  $('#listaMat').innerHTML = r.itens.length ? r.itens.map((it, i) => `<div class="item"><input type="checkbox" data-i="${i}" ${it.tipo !== 'Outros' ? 'checked' : ''}>
-    <span style="flex:1">${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') +
-    '<div class="linha"><button class="pri" id="bConfirma">Baixar selecionados para o pendrive</button></div>'
-    : '<div class="dica">Não achei links de materiais nesta página. Abra a aba "Materiais complementares" da aula e tente de novo, ou marque "Mandar para o pendrive tudo que eu baixar" e clique nos botões de download do site.</div>';
+  const falhas = r.itens.filter((it) => it.falhou);
+  const bons = r.itens.map((it, i) => [it, i]).filter(([it]) => !it.falhou);
+  $('#listaMat').innerHTML = (bons.length ? bons.map(([it, i]) => `<div class="item"><input type="checkbox" data-i="${i}" ${it.tipo !== 'Outros' ? 'checked' : ''}>
+    <span style="flex:1">${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') : '') +
+    (falhas.length ? `<div class="dica erro">Não achei o arquivo de: ${falhas.map((f) => esc(f.nome)).join(', ')}. Marque a opção abaixo e clique no botão de download (⬇) do visualizador do site.</div>` : '') +
+    (bons.length ? '<div class="linha"><button class="pri" id="bConfirma">Baixar selecionados para o pendrive</button></div>' : '');
+  if (!bons.length && !falhas.length) $('#listaMat').innerHTML +=
+    '<div class="dica">Não achei links de materiais nesta página. Abra a aba "Materiais complementares" da aula e tente de novo, ou marque "Mandar para o pendrive tudo que eu baixar" e clique nos botões de download do site.</div>';
   const b = $('#bConfirma');
   if (b) b.onclick = () => ocupado(b, baixarSelecionados);
   return r;
@@ -69,7 +75,7 @@ async function carregarMateriais(mostrarLista = true) {
 
 async function baixarSelecionados() {
   const meta = metaAula();
-  if (!meta.materia && !materiaisAchados.aula?.encontrada) throw new Error('Escolha ou digite a matéria desta aula.');
+  if (!meta.materia) throw new Error('Não identifiquei a matéria: escolha ou digite.');
   const itens = [...document.querySelectorAll('[data-i]')].filter((c) => c.checked).map((c) => ({ ...materiaisAchados.itens[c.dataset.i], tipo: document.querySelector(`[data-t="${c.dataset.i}"]`).value }));
   if (!itens.length) throw new Error('Nenhum arquivo marcado.');
   mostrar(`Baixando ${itens.length} arquivo(s)…`);
@@ -98,16 +104,33 @@ $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
   r.aulas.forEach((a) => { porSemana[a.semana] = (porSemana[a.semana] || 0) + 1; });
   const ex = r.aulas.slice(0, 4).map((a) => `  • S${a.semana} ${a.dia || '?'} — ${esc(a.materia || '?')} — ${esc(a.titulo)} ${a.professor ? '(' + esc(a.professor) + ')' : ''}`).join('\n');
   mostrar(`<b class="ok">✔ ${r.enviado.aulas} aulas salvas em "${esc(r.curso.nome)}"</b>
-${Object.entries(porSemana).map(([s, n]) => `Semana ${s}: ${n} aulas`).join(' · ')}
+${r.relatorio ? r.relatorio.map(esc).join('\n') : Object.entries(porSemana).map(([s, n]) => `${+s ? 'Semana ' + s : 'Extras'}: ${n} aulas`).join(' · ')}
 Exemplos:
 ${ex}`);
 });
 
-$('#bMat').onclick = () => ocupado($('#bMat'), async () => { mostrar('Procurando materiais…'); await carregarMateriais(true); mostrar(`Encontrei ${materiaisAchados.itens.length} arquivo(s). Confira os tipos e clique em baixar.`); });
+$('#bMat').onclick = () => ocupado($('#bMat'), async () => {
+  mostrar('Abrindo cada material para achar o arquivo… (não clique na página)');
+  await carregarMateriais(true);
+  const n = materiaisAchados.itens.filter((x) => !x.falhou).length;
+  mostrar(n ? `Encontrei ${n} arquivo(s). Confira os tipos e clique em baixar.` : 'Nenhum arquivo encontrado.', n ? '' : 'erro');
+});
+
+$('#bProx').onclick = () => ocupado($('#bProx'), async () => {
+  const quantas = parseInt($('#quantas').value, 10) || 1;
+  mostrar(`Baixando materiais de ${quantas} aula(s), avançando com "Próximo"… Não mexa nesta aba. Pode fechar esta janelinha: o resultado aparece no sistema.`);
+  const res = await enviar({ tipo: 'proximas', quantas, meta: { materia: materiaEscolhida() } });
+  mostrar(res.map((r) => `${r.falhas ? '⚠️' : '✔'} ${esc(r.materia)} — ${esc(r.titulo)}: ${r.ok} arquivo(s)${r.falhas ? `, ${r.falhas} não achado(s)` : ''}`).join('\n'));
+});
+
+$('#bDiag').onclick = () => ocupado($('#bDiag'), async () => {
+  const r = await enviar({ tipo: 'diagnostico' });
+  mostrar(`<span class="ok">✔ Relatório salvo:</span>\n${esc(r.arquivo)}\n<span class="dica">Ele contém a estrutura desta página (textos e links visíveis, sem senhas). Confira antes de enviar.</span>`);
+});
 
 $('#interceptar').onchange = async () => {
   const ligar = $('#interceptar').checked;
-  if (ligar && !materiaEscolhida() && !materiaisAchados?.aula?.encontrada) { $('#interceptar').checked = false; return mostrar('Escolha a matéria antes.', 'erro'); }
+  if (ligar && !metaAula().materia) { $('#interceptar').checked = false; return mostrar('Escolha a matéria antes.', 'erro'); }
   await enviar({ tipo: 'interceptar', ligar, meta: metaAula() });
   mostrar(ligar ? 'Ligado: os próximos downloads desta aula vão direto para o pendrive (pasta da matéria).' : 'Desligado.');
 };
@@ -126,7 +149,7 @@ $('#bGravar').onclick = () => ocupado($('#bGravar'), async () => {
     return mostrar(`<span class="ok">✔ Gravação salva no pendrive${r.minutos != null ? ` (${r.minutos} min)` : ''}.</span>`);
   }
   const meta = metaAula();
-  if (!meta.materia && !materiaisAchados?.aula?.encontrada) throw new Error('Escolha a matéria antes de gravar.');
+  if (!meta.materia) throw new Error('Escolha a matéria antes de gravar.');
   const streamId = await new Promise((ok, falha) => chrome.tabCapture.getMediaStreamId({ targetTabId: aba.id }, (id) => chrome.runtime.lastError ? falha(new Error(chrome.runtime.lastError.message)) : ok(id)));
   await enviar({ tipo: 'gravar', streamId, meta, qualidade: $('#qualidade').value });
   atualizarGravar({ inicio: Date.now() });
