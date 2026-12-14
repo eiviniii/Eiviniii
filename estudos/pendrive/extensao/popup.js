@@ -28,6 +28,7 @@ async function iniciar() {
   }
   [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
   servidorURL = (await chrome.storage.local.get('servidor')).servidor || servidorURL;
+  enviar({ tipo: 'status' }).then((st) => { if (st?.endereco) servidorURL = st.endereco; }).catch(() => {});
   $('#abrir').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL }); };
 
   try { await enviar({ tipo: 'status' }); $('#st').textContent = '🟢 pendrive conectado'; }
@@ -96,9 +97,23 @@ ${d.materias.slice(0, 6).map((m) => `  • ${esc(m.nome)}: ${m.percentual ?? '�
 <span class="dica">Algum valor errado ou faltando? Use "Ensinar" abaixo.</span>`);
 });
 
+// captura em andamento (a janelinha fecha quando você clica na página, mas a captura continua)
+async function mostrarCapturaEmAndamento(st) {
+  mostrar(`⏳ Capturando o cronograma: módulo ${Math.min(st.feitos + 1, st.total || 1)} de ${st.total || '?'}${st.modulo ? ` (${esc(st.modulo)})` : ''}.
+Não mexa nesta aba. Pode fechar esta janelinha: avisamos quando terminar.
+<button id="bParar">⏹ Parar captura</button>`);
+  $('#bCrono').disabled = true;
+  $('#bParar').onclick = async () => { await enviar({ tipo: 'pararCaptura' }); mostrar('Parando… o que já foi lido está salvo.'); };
+}
+enviar({ tipo: 'statusCaptura' }).then((st) => { if (st?.emAndamento) mostrarCapturaEmAndamento(st); }).catch(() => {});
+
 $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
-  mostrar('Lendo o cronograma… (pode levar alguns segundos por semana)');
+  const st = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
+  if (st?.emAndamento) return mostrarCapturaEmAndamento(st);
+  mostrar('Lendo o cronograma… (pode levar alguns segundos por semana). Não mexa nesta aba; se a janelinha fechar, a captura continua e avisamos no fim.');
   const r = await enviar({ tipo: 'cronograma', todas: $('#todas').checked, nomeCurso: $('#nomeCurso').value.trim() });
+  if (r.emAndamento) return mostrarCapturaEmAndamento(r);
+  if (r.jaSalvo) return mostrar(`<b class="ok">✔ ${r.total} aulas salvas em "${esc(r.curso.nome)}"</b>\n${r.relatorio.map(esc).join('\n')}`);
   if (!r.aulas.length) return mostrar('Não encontrei aulas nesta página. Abra o cronograma do curso. Se ele estiver aberto, use Ensinar → "Uma aula do cronograma".', 'erro');
   const porSemana = {};
   r.aulas.forEach((a) => { porSemana[a.semana] = (porSemana[a.semana] || 0) + 1; });

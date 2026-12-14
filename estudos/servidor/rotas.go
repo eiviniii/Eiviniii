@@ -19,7 +19,7 @@ import (
 
 func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		responder(w, map[string]any{"ok": true, "dados": dadosDir, "versao": "1.0"})
+		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.3"})
 	})
 	m.HandleFunc("POST /api/painel", postPainel)
 	m.HandleFunc("GET /api/painel", getPainel)

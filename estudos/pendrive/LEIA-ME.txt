@@ -10,6 +10,8 @@ Tudo o que o sistema salva fica em  dados\  aqui dentro.
 ----------------------------------------------------------
 - Duplo clique em  INICIAR-ESTUDOS.bat
 - O navegador abre em http://localhost:8765  (seu painel de estudos)
+  Se outro programa seu ja usa a porta 8765, o sistema usa a proxima
+  livre (8766, 8767...) sozinho, e a extensao encontra.
 - Antes de tirar o pendrive: duplo clique em  PARAR-ESTUDOS.bat
 
 Quer que abra SOZINHO quando conectar o pendrive?

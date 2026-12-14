@@ -1,14 +1,40 @@
 // Fundo da extensão: conversa com o servidor do pendrive, baixa materiais e controla a gravação.
 const PADRAO = 'http://localhost:8765';
-const servidor = async () => (await chrome.storage.local.get('servidor')).servidor || PADRAO;
+// O sistema usa a 8765; se ela estiver ocupada por outro programa, usa a próxima livre (até 8784).
+// A extensão procura qual porta responde como "estudos-pendrive" e guarda.
+let servidorAchado = null;
+async function ehNosso(u) {
+  try {
+    const r = await fetch(u + '/api/status', { signal: AbortSignal.timeout(900) });
+    return (await r.json()).app === 'estudos-pendrive';
+  } catch { return false; }
+}
+async function servidor(procurar = false) {
+  const { servidor: fixo } = await chrome.storage.local.get('servidor');
+  if (fixo && fixo !== PADRAO) return fixo; // endereço informado à mão nas opções
+  if (servidorAchado && !procurar) return servidorAchado;
+  for (let p = 8765; p < 8785; p++) {
+    const u = 'http://localhost:' + p;
+    if (await ehNosso(u)) { servidorAchado = u; chrome.storage.session.set({ servidorAchado: u }).catch(() => {}); return u; }
+  }
+  return servidorAchado || PADRAO;
+}
+chrome.storage.session.get('servidorAchado').then((x) => { servidorAchado = servidorAchado || x.servidorAchado || null; }).catch(() => {});
 
 async function api(caminho, opcoes = {}) {
   if (opcoes.json !== undefined) {
     opcoes = { ...opcoes, method: opcoes.method || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(opcoes.json) };
   }
   let r;
-  try { r = await fetch((await servidor()) + '/api/' + caminho, opcoes); }
-  catch { throw new Error('Pendrive desligado: rode INICIAR-ESTUDOS no pendrive.'); }
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    try {
+      r = await fetch((await servidor(tentativa > 0)) + '/api/' + caminho, opcoes);
+      // respondeu, mas não é o sistema (outro programa nessa porta)? procura de novo
+      if (!(r.headers.get('content-type') || '').includes('json') && tentativa === 0) { r = null; continue; }
+      break;
+    } catch { r = null; }
+  }
+  if (!r) throw new Error('Pendrive desligado: rode INICIAR-ESTUDOS no pendrive.');
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.erro || 'Erro ' + r.status);
   return d;
@@ -89,35 +115,69 @@ function estavel() {
 }
 
 // Página do curso (Prodez): abre cada card "Semana NN" / módulo, lê as aulas e volta.
+// Só UMA captura do cronograma por vez. Antes, clicar de novo (com a janelinha fechada) iniciava
+// uma segunda captura em paralelo e as duas ficavam navegando na mesma aba, abrindo páginas aleatórias.
+let capturaAtual = null; // { tabId, feitos, total, modulo, cancelar }
+
+function progressoCaptura() {
+  if (!capturaAtual) return;
+  const { tabId, feitos, total } = capturaAtual;
+  chrome.action.setBadgeText({ tabId, text: total ? `${feitos}/${total}` : '…' }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ tabId, color: '#3b5bdb' }).catch(() => {});
+}
+
 async function capturarCursoInteiro(tabId, nomeCurso) {
   const tab = await chrome.tabs.get(tabId);
   const urlCurso = tab.url;
+  const info = await noSite(tabId, 'cursoInfo');
   const mods = await noSite(tabId, 'listarModulos');
   if (!mods || mods.length < 2) return null; // não é a página de módulos
-  const todas = [];
-  let curso = null;
+  const mesmaOrigem = (u) => { try { return new URL(u).origin === new URL(urlCurso).origin; } catch { return false; } };
+  const noCurso = (u) => mesmaOrigem(u) && (!info.seguro || u.split(/[?#]/)[0].startsWith(info.base));
+  capturaAtual.total = mods.length;
+  progressoCaptura();
+  let curso = null, total = 0, semAulasSeguidos = 0;
   const relatorio = [];
-  for (let i = 0; i < mods.length; i++) {
-    const m = mods[i];
-    if (i > 0 || (await chrome.tabs.get(tabId)).url !== urlCurso) {
-      await chrome.tabs.update(tabId, { url: urlCurso });
-      await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= mods.length, 25000);
+  try {
+    for (let i = 0; i < mods.length; i++) {
+      if (capturaAtual.cancelar) { relatorio.push('⏹ Parado por você.'); break; }
+      const m = mods[i];
+      capturaAtual.feitos = i; capturaAtual.modulo = m.rotulo; progressoCaptura();
+      if (i > 0 || (await chrome.tabs.get(tabId)).url !== urlCurso) {
+        await chrome.tabs.update(tabId, { url: urlCurso });
+        await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 25000);
+      }
+      if (capturaAtual.cancelar) { relatorio.push('⏹ Parado por você.'); break; }
+      if (m.href) await chrome.tabs.update(tabId, { url: m.href });
+      else await noSite(tabId, 'clicarModulo', m.indice ?? i);
+      await dormir(1200);
+      // o clique levou para fora do curso? não lê nada de lá e volta
+      const agora = (await chrome.tabs.get(tabId)).url;
+      if (!noCurso(agora)) {
+        relatorio.push(`${m.rotulo}: ignorado (abriu outra página)`);
+        if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
+        continue;
+      }
+      const r = await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana, dia: m.semana ? '' : m.rotulo }], estavel(), 25000);
+      if (r?.aulas?.length) {
+        semAulasSeguidos = 0;
+        curso = curso || r.curso;
+        if (nomeCurso) curso.nome = nomeCurso;
+        // salva a cada módulo: se algo parar no meio, o que já foi lido fica guardado
+        const env = await api('cronograma', { json: { curso, aulas: r.aulas } }).catch(() => ({ aulas: 0 }));
+        total += env.aulas || 0;
+        relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
+      } else {
+        relatorio.push(`${m.rotulo}: não consegui ler`);
+        if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
+      }
     }
-    if (m.href) await chrome.tabs.update(tabId, { url: m.href });
-    else await noSite(tabId, 'clicarModulo', i);
-    const r = await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana, dia: m.semana ? '' : m.rotulo }],
-      estavel(), 25000);
-    if (r) {
-      curso = curso || r.curso;
-      todas.push(...r.aulas);
-      relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
-    } else relatorio.push(`${m.rotulo}: não consegui ler`);
+  } finally {
+    capturaAtual.feitos = capturaAtual.total;
+    await chrome.tabs.update(tabId, { url: urlCurso }).catch(() => {});
   }
-  await chrome.tabs.update(tabId, { url: urlCurso });
-  await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 15000);
-  curso = curso || { nome: 'Curso', url: urlCurso };
-  if (nomeCurso) curso.nome = nomeCurso;
-  return { curso, aulas: todas, relatorio };
+  curso = curso || { nome: nomeCurso || 'Curso', url: urlCurso };
+  return { curso, aulas: [], total, relatorio, jaSalvo: true };
 }
 
 async function lerAulaAtual(tabId) {
@@ -268,6 +328,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 // ---------- captura automática do painel nos sites ativados ----------
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !tab.url?.startsWith('http')) return;
+  if (capturaAtual) return; // a captura do cronograma está navegando nesta aba
   const { auto = {} } = await chrome.storage.local.get('auto');
   const host = new URL(tab.url).hostname;
   const padrao = /(^|\.)prodezconcursos\.com\.br$/.test(host) && auto[host] !== false;
@@ -296,20 +357,33 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
   }
   (async () => {
     switch (msg.tipo) {
-      case 'status': return api('status');
+      case 'status': return { ...(await api('status')), endereco: await servidor() };
       case 'painel': {
         const r = await noSite(msg.tabId, 'lerPainel');
         const enviado = await api('painel', { json: r.dados });
         return { ...r, enviado };
       }
       case 'cronograma': {
-        let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso) : null;
-        if (!r) r = await noSite(msg.tabId, msg.todas ? 'lerTodasSemanas' : 'lerCronograma');
-        if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
-        if (!r.aulas.length) return { ...r, enviado: null };
-        const enviado = await api('cronograma', { json: r });
-        return { ...r, enviado };
+        if (capturaAtual) return { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo };
+        capturaAtual = { tabId: msg.tabId, feitos: 0, total: 0, modulo: '', cancelar: false };
+        try {
+          let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso) : null;
+          if (r?.jaSalvo) {
+            avisar('Cronograma capturado', `${r.total} aulas salvas em "${r.curso.nome}". ${r.relatorio.slice(-1)[0] || ''}`);
+            return { ...r, enviado: { aulas: r.total } };
+          }
+          if (!r) r = await noSite(msg.tabId, msg.todas ? 'lerTodasSemanas' : 'lerCronograma');
+          if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
+          if (!r.aulas.length) return { ...r, enviado: null };
+          const enviado = await api('cronograma', { json: r });
+          return { ...r, enviado };
+        } finally {
+          chrome.action.setBadgeText({ tabId: msg.tabId, text: '' }).catch(() => {});
+          capturaAtual = null;
+        }
       }
+      case 'statusCaptura': return capturaAtual ? { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo } : { emAndamento: false };
+      case 'pararCaptura': if (capturaAtual) capturaAtual.cancelar = true; return { ok: true };
       case 'materiais': {
         const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
         if (!msg.clicar) r.aula = await api('aula?url=' + encodeURIComponent(r.aula_url) + '&titulo=' + encodeURIComponent(r.titulo)).catch(() => ({}));

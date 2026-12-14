@@ -259,6 +259,18 @@
     const m = location.pathname.match(/^(.*?\/cursos?\/[^/]+)/i);
     return location.origin + (m ? m[1] : location.pathname);
   }
+  // o endereço identifica o curso com segurança? (aí dá para saber quando um link sai do curso)
+  const cursoInfo = () => ({ base: cursoBase(), seguro: /\/cursos?\/[^/]+/i.test(location.pathname), url: location.href });
+  // link que leva para fora do curso (menu, outro curso, outro site)
+  function foraDoCurso(href) {
+    try {
+      const u = new URL(href, location.href);
+      if (u.origin !== location.origin) return true;
+      const { base, seguro } = cursoInfo();
+      return seguro && !(u.origin + u.pathname).startsWith(base);
+    } catch { return true; }
+  }
+  const emMenu = (el) => !!el.closest('aside,[role=navigation]:not([role=tablist]),[class*=sidebar],[class*=Sidebar],[class*=side-bar]');
 
   function concluidaNaPlataforma(card) {
     if (card.querySelector('input[type=checkbox]:checked,[aria-checked=true]')) return true;
@@ -371,13 +383,20 @@
   function listarModulos() {
     const contadores = elementosComTexto(30).filter(([, p]) => /^\d+\s*aulas?$/i.test(p)).map(([el]) => el);
     const mods = [];
+    const vistos = new Set();
     for (const cont of contadores) {
+      if (emMenu(cont)) continue; // "120 aulas" no menu/barra lateral não é módulo deste curso
       let c = cont;
       while (c.parentElement && c.parentElement !== document.body && !contadores.some((o) => o !== cont && c.parentElement.contains(o))) c = c.parentElement;
       const clicavel = cont.closest('a[href],button,[role=button],[role=link]') || c;
       const rotulo = linhas(c).find((l) => /[a-zà-ú]{3}/i.test(l) && !/^\d+\s*aulas?$/i.test(l)) || '';
       if (!rotulo) continue;
-      mods.push({ rotulo: rotulo.replace(/\s+/g, ' '), semana: ehSemana(rotulo) ?? 0, aulas: inteiro(txt(cont)), href: clicavel.tagName === 'A' ? clicavel.href : '' });
+      const href = clicavel.tagName === 'A' ? clicavel.href : '';
+      if (href && foraDoCurso(href)) continue;
+      const chave = href || rotulo;
+      if (vistos.has(chave)) continue;
+      vistos.add(chave);
+      mods.push({ indice: contadores.indexOf(cont), rotulo: rotulo.replace(/\s+/g, ' '), semana: ehSemana(rotulo) ?? 0, aulas: inteiro(txt(cont)), href: clicavel.tagName === 'A' ? clicavel.href : '' });
     }
     return mods;
   }
@@ -401,7 +420,11 @@
     const todas = new Map();
     let curso;
     for (const [n, el] of alvos) {
-      (el.closest('button,a,[role=tab],summary,[onclick],li') || el).click();
+      const alvo = el.closest('button,a,[role=tab],summary,[onclick],li') || el;
+      // nunca clica num link que troca de página (isso abria páginas aleatórias)
+      if (alvo.tagName === 'A' && alvo.getAttribute('href') && !/^#|^javascript:/i.test(alvo.getAttribute('href'))
+        && new URL(alvo.href).pathname !== location.pathname) continue;
+      alvo.click();
       await new Promise((r) => setTimeout(r, 1500));
       const r = await lerCronograma({ semana: n });
       curso = r.curso;
@@ -607,5 +630,5 @@
     return { dataUrl, tipo: r.headers.get('content-type') || '', disp: r.headers.get('content-disposition') || '', final: r.url };
   }
 
-  window.__estudos = { lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui };
+  window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui };
 })();

@@ -5,8 +5,10 @@ package main
 import (
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -62,7 +64,28 @@ func main() {
 	mux.Handle("/", http.FileServer(http.FS(sub)))
 	mux.Handle("/arquivos/", http.StripPrefix("/arquivos/", http.FileServer(noDirFS{http.Dir(dadosDir)})))
 
-	endereco := fmt.Sprintf("127.0.0.1:%d", *porta)
+	// Escolhe a porta. Se a 8765 estiver ocupada por OUTRO programa (ex.: outro sistema seu em localhost),
+	// usa a próxima livre. Antes, o sistema achava que era ele mesmo, abria o navegador na porta do outro
+	// programa e fechava — e o início automático repetia isso sem parar.
+	var ln net.Listener
+	for p := *porta; p < *porta+20; p++ {
+		if ehNossoServidor(p) {
+			fmt.Printf("O sistema já está aberto em http://localhost:%d\n", p)
+			if !*semNavegador {
+				abrirNavegador(fmt.Sprintf("http://localhost:%d", p))
+			}
+			return
+		}
+		if l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p)); err == nil {
+			ln, *porta = l, p
+			break
+		}
+		fmt.Printf("Porta %d ocupada por outro programa; tentando a próxima.\n", p)
+	}
+	if ln == nil {
+		log.Fatal("não achei porta livre entre ", *porta, " e ", *porta+19)
+	}
+	portaAtual = *porta
 	url := "http://localhost:" + fmt.Sprint(*porta)
 	fmt.Println("==============================================")
 	fmt.Println("  ESTUDOS PENDRIVE")
@@ -71,15 +94,6 @@ func main() {
 	fmt.Println("  Feche esta janela para desligar.")
 	fmt.Println("==============================================")
 
-	ln, err := net.Listen("tcp", endereco)
-	if err != nil {
-		// já está rodando (clicou duas vezes no INICIAR): só abre o navegador
-		fmt.Println("O sistema já está aberto.")
-		if !*semNavegador {
-			abrirNavegador(url)
-		}
-		return
-	}
 	if !*semNavegador {
 		go abrirNavegador(url)
 	}
@@ -91,11 +105,13 @@ func main() {
 func cors(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origem := r.Header.Get("Origin")
+		// só a extensão e a própria página do sistema (não outros programas em localhost)
+		propria := fmt.Sprintf(":%d", portaAtual)
 		permitido := origem == "" ||
 			strings.HasPrefix(origem, "chrome-extension://") ||
 			strings.HasPrefix(origem, "moz-extension://") ||
-			strings.HasPrefix(origem, "http://localhost:") ||
-			strings.HasPrefix(origem, "http://127.0.0.1:")
+			origem == "http://localhost"+propria ||
+			origem == "http://127.0.0.1"+propria
 		if origem != "" && permitido {
 			w.Header().Set("Access-Control-Allow-Origin", origem)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
@@ -139,4 +155,24 @@ func abrirNavegador(url string) {
 		cmd = exec.Command("xdg-open", url)
 	}
 	_ = cmd.Start()
+}
+
+// identificação para a extensão e para não confundir com outro programa na mesma porta
+const assinatura = "estudos-pendrive"
+
+var portaAtual int
+
+// ehNossoServidor: a porta responde e é este sistema (e não outro programa)?
+func ehNossoServidor(porta int) bool {
+	c := http.Client{Timeout: 1500 * time.Millisecond}
+	r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/status", porta))
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	var st struct {
+		App string `json:"app"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&st)
+	return st.App == assinatura
 }
