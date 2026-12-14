@@ -553,7 +553,7 @@ func getHoje(w http.ResponseWriter, r *http.Request) {
 		ORDER BY a.curso_id, a.semana,
 		 CASE a.dia WHEN 'Segunda' THEN 1 WHEN 'Terça' THEN 2 WHEN 'Quarta' THEN 3 WHEN 'Quinta' THEN 4 WHEN 'Sexta' THEN 5 ELSE 6 END,
 		 a.ordem LIMIT 5`))
-	responder(w, map[string]any{"revisoes": revisoes, "flashcards": cards, "questoes_erradas": erradas,
+	responder(w, map[string]any{"revisoes": revisoes, "flashcards": cards, "sugestoes": len(calcularSugestoes()), "questoes_erradas": erradas,
 		"minutos": minutos, "meta": atoi(getConfig("meta_minutos")), "eventos": eventos, "proximas_aulas": proximas})
 }
 

@@ -159,6 +159,10 @@ CREATE TABLE IF NOT EXISTS sessoes (
   criado_em TEXT DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS sessoes_data ON sessoes(date(inicio));
+-- estado das revisões sugeridas (assuntos antigos ou com dificuldade): feita ou adiada
+CREATE TABLE IF NOT EXISTS sugestoes_estado (
+  chave TEXT PRIMARY KEY, feita_em TEXT, adiada_ate TEXT, vezes INTEGER DEFAULT 0
+);
 `
 
 func getConfig(chave string) string {

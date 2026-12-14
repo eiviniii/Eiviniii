@@ -342,3 +342,28 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
   })().then((r) => responder({ ok: true, r }), (e) => responder({ ok: false, erro: e.message }));
   return true;
 });
+
+// ---------- lembretes de revisão (assunto antigo ou com dificuldade) ----------
+// O servidor decide quando é hora (intervalo em Configurações) e entrega o lembrete só uma vez,
+// para a página do sistema ou para cá — quem perguntar primeiro.
+chrome.alarms.get('lembrete-revisao', (a) => { if (!a) chrome.alarms.create('lembrete-revisao', { delayInMinutes: 1, periodInMinutes: 5 }); });
+chrome.alarms.onAlarm.addListener(async (alarme) => {
+  if (alarme.name !== 'lembrete-revisao') return;
+  let r;
+  try { r = await api('revisoes/lembrete'); } catch { return; } // pendrive desligado: tudo bem
+  if (!r.sugestao) return;
+  const x = r.sugestao;
+  chrome.notifications.create('revisar-' + Date.now(), {
+    type: 'basic', iconUrl: 'icones/128.png', requireInteraction: true,
+    title: '🔔 Hora de revisar: ' + x.assunto.slice(0, 60),
+    message: x.motivo + (x.materia && x.materia !== x.assunto ? ` (${x.materia})` : ''),
+    buttons: [{ title: 'Abrir revisões' }],
+  });
+});
+async function abrirRevisoes(id) {
+  if (!id.startsWith('revisar-')) return;
+  chrome.notifications.clear(id);
+  chrome.tabs.create({ url: (await servidor()) + '/#/revisoes' });
+}
+chrome.notifications.onClicked.addListener(abrirRevisoes);
+chrome.notifications.onButtonClicked.addListener(abrirRevisoes);

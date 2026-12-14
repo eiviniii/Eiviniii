@@ -111,6 +111,7 @@ function cardHoje(h) {
   <div class="hoje-grade">
     <a href="#/revisoes" class="${h.revisoes ? 'alerta' : ''}"><div class="n">${h.revisoes}</div><div class="dica">🔁 aulas para revisar</div></a>
     <a href="#/flashcards" class="${h.flashcards ? 'alerta' : ''}"><div class="n">${h.flashcards}</div><div class="dica">🃏 flashcards do dia</div></a>
+    <a href="#/revisoes" class="${h.sugestoes ? 'alerta' : ''}"><div class="n">${h.sugestoes}</div><div class="dica">🧠 assuntos antigos ou difíceis</div></a>
     <a href="#/questoes/__todas/erradas"><div class="n">${h.questoes_erradas}</div><div class="dica">✍️ questões para refazer</div></a>
     <a href="javascript:void 0" onclick="$('#crMat').focus()"><div class="n">${fmtMin(h.minutos)}</div><div class="dica">🍅 no cronômetro${meta != null ? ` · ${meta}% da meta` : ''}</div>
       ${meta != null ? `<div class="progresso"><div style="width:${meta}%"></div></div>` : ''}</a>
@@ -344,6 +345,7 @@ rotas.ia = async (arquivoId) => {
     <button type="button" class="btn peq" onclick="chat=[];navegar()">Limpar</button></div></form>
   <label class="dica"><input type="checkbox" id="usarBusca" checked> Usar meus materiais do pendrive como base da resposta</label></div>`;
   $('#pergunta').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#enviar').click(); } });
+  if (window._perguntaPronta) { $('#pergunta').value = window._perguntaPronta; window._perguntaPronta = null; if (cfg.gemini_configurado) $('#enviar').click(); }
   $('#chat').scrollTop = 1e9;
 };
 
@@ -391,6 +393,10 @@ rotas.config = async () => {
     <p class="dica">Minutos por dia no cronômetro. Aparece no painel e na barra lateral.</p>
     <div class="linha"><input type="text" id="meta" inputmode="numeric" placeholder="ex.: 180" value="${cfg.meta_minutos || ''}" style="max-width:140px">
     <button class="btn pri" onclick="salvarMeta()">Salvar</button><span class="dica" id="metaMsg"></span></div></div>
+  <div class="card"><h2>🔔 Lembretes de revisão</h2>
+    <p class="dica">De tempos em tempos o sistema pede para revisar um assunto antigo ou com dificuldade (na página e, com a extensão, também como notificação no navegador). Não aparece durante o foco do cronômetro.</p>
+    <div class="linha"><select id="lembreteMin" style="max-width:240px">${[[0, 'Desligado'], [30, 'A cada 30 min'], [60, 'A cada 1 hora'], [90, 'A cada 1h30'], [120, 'A cada 2 horas'], [180, 'A cada 3 horas'], [360, 'A cada 6 horas']].map(([v, t]) => `<option value="${v}" ${v === cfg.lembrete_min ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <button class="btn pri" onclick="salvarLembrete()">Salvar</button><span class="dica" id="lemMsg"></span></div></div>
   <div class="card"><h2>💾 Cópia de segurança</h2>
     <p class="dica">Baixa um .zip com o banco e todos os materiais. Guarde no computador ou na nuvem: se o pendrive estragar, é só descompactar a pasta <code>dados</code> num pendrive novo.</p>
     <p class="linha"><a class="btn pri" href="/api/backup">⬇️ Backup (sem vídeos)</a><a class="btn" href="/api/backup?videos=1">⬇️ Backup completo (com vídeos)</a></p></div></div>
@@ -406,6 +412,10 @@ rotas.config = async () => {
     <li>Marque as aulas como estudadas: elas voltam em <a href="#/revisoes">Revisões</a> depois de 1, 7 e 30 dias. Use os <a href="#/flashcards">Flashcards</a> todo dia.</li>
   </ol><p class="dica">Pasta de dados: <code>${esc(st.dados)}</code></p></div>`;
 };
+async function salvarLembrete() {
+  await api('config', { json: { lembrete_min: $("#lembreteMin").value } });
+  $('#lemMsg').textContent = '✔ Salvo!';
+}
 async function salvarMeta() {
   await api('config', { json: { meta_minutos: $('#meta').value } });
   $('#metaMsg').textContent = '✔ Salvo!'; atualizarHojeCrono();
@@ -1023,9 +1033,15 @@ async function questaoParaCard() {
 
 // ================= Revisões das aulas (1, 7 e 30 dias) =================
 rotas.revisoes = async () => {
-  const r = await api('revisoes');
+  const [r, sg] = await Promise.all([api('revisoes'), api('revisoes/sugestoes')]);
   const nomeEtapa = { 1: '1º dia', 7: '7 dias', 30: '30 dias' };
   app.innerHTML = `<h1>🔁 Revisões</h1>
+  <div class="card"><h2>🧠 Revisão inteligente (${sg.sugestoes.length})</h2>
+    <p class="dica">Assuntos que o sistema separou para você: <b>🔥 com dificuldade</b> (muitos erros nas questões, nos flashcards ou na plataforma) e
+    <b>🕰️ antigos</b> (estudados há muito tempo ou matérias paradas). ${sg.intervalo ? `De ${sg.intervalo} em ${sg.intervalo} minutos aparece um lembrete com um deles` : 'Os lembretes automáticos estão desligados'} — ajuste em <a href="#/config">Configurações</a>.</p>
+    ${sg.sugestoes.length ? sg.sugestoes.map((x) => `<div class="resultado sug" data-chave="${esc(x.chave)}">${htmlSugestao(x)}</div>`).join('')
+      : '<div class="vazio">Nenhum assunto pedindo revisão agora. 👏 Continue resolvendo questões e marcando as aulas: o sistema aprende onde você erra.</div>'}
+  </div>
   <p class="dica">Toda aula que você marca como <b>estudada</b> volta aqui para revisar depois de <b>1 dia, 7 dias e 30 dias</b> — é o que faz o conteúdo ficar na memória até a prova.
   Revise rápido (mapa mental, resumo, flashcards ou questões) e clique em <b>Revisei</b>.</p>
   <div class="card"><h2>Para revisar hoje (${r.vencidas.length})</h2>
@@ -1041,6 +1057,61 @@ rotas.revisoes = async () => {
   <div class="card"><h2>Últimas revisões feitas</h2>
     ${r.feitas.length ? `<table class="tabela">${r.feitas.map((f) => `<tr><td>${esc(f.titulo)}<div class="dica">${esc(f.materia)}</div></td><td><span class="tag">${nomeEtapa[f.etapa]}</span></td><td class="dica">${fmtData(f.feita_em)}</td></tr>`).join('')}</table>` : '<p class="dica">Nenhuma ainda.</p>'}</div></div>`;
 };
+const tagSugestao = (t) => t === 'dificuldade' ? '<span class="tag t-dif">🔥 dificuldade</span>' : '<span class="tag t-antigo">🕰️ antigo</span>';
+function htmlSugestao(x, compacto) {
+  const m = enc(x.materia || '');
+  return `<div><b>${esc(x.assunto)}</b> ${tagSugestao(x.tipo)}${x.materia && x.materia !== x.assunto ? `<span class="tag">${esc(x.materia)}</span>` : ''}</div>
+  <div class="dica">${esc(x.motivo)}</div>
+  <p class="linha" style="margin:8px 0 0;gap:6px">
+    <a class="btn peq" href="#/busca/${enc(x.busca || x.assunto)}" onclick="fecharLembrete()">📖 Material</a>
+    ${x.materia ? `<a class="btn peq" href="#/questoes/${m}/${x.tipo === 'dificuldade' ? 'erradas' : 'todas'}" onclick="fecharLembrete()">✍️ Questões</a>
+    <a class="btn peq" href="#/flashcards/estudar/${m}" onclick="fecharLembrete()">🃏 Flashcards</a>` : ''}
+    <button class="btn peq" onclick='revisarComIA(${esc(JSON.stringify({ assunto: x.assunto, materia: x.materia, motivo: x.motivo, tipo: x.tipo }))})'>🤖 Revisão rápida com IA</button>
+    ${compacto ? '' : '<span style="flex:1"></span>'}
+    <button class="btn peq pri" onclick='sugestaoFeita(${esc(JSON.stringify({ chave: x.chave, aula_id: x.aula_id || 0 }))}, this)'>✅ Revisei</button>
+    <button class="btn peq" onclick="sugestaoAdiar(${js(x.chave)}, this)">⏰ Amanhã</button></p>`;
+}
+async function sugestaoFeita(x, b) {
+  await api('revisoes/sugestoes', { json: { chave: x.chave, acao: 'feita', aula_id: x.aula_id } });
+  sumirSugestao(b, '✔ Revisado — ótimo!');
+}
+async function sugestaoAdiar(chave, b) {
+  await api('revisoes/sugestoes', { json: { chave, acao: 'adiar', horas: 24 } });
+  sumirSugestao(b, '⏰ Fica para amanhã.');
+}
+function sumirSugestao(b, msg) {
+  const caixa = b.closest('.sug, #lembrete');
+  if (caixa?.id === 'lembrete') { caixa.querySelector('.corpo').innerHTML = `<p>${msg}</p>`; setTimeout(fecharLembrete, 1500); }
+  else if (caixa) { caixa.style.opacity = .4; caixa.querySelectorAll('button,a').forEach((e) => (e.style.pointerEvents = 'none')); }
+  atualizarContadores();
+}
+function revisarComIA(x) {
+  fecharLembrete();
+  window._perguntaPronta = `Quero revisar "${x.assunto}"${x.materia && x.materia !== x.assunto ? ` (${x.materia})` : ''} para concurso. ${x.tipo === 'dificuldade' ? 'Estou com dificuldade nesse assunto: ' + x.motivo : 'Faz tempo que estudei.'}
+Faça uma revisão rápida e simples: os pontos principais em tópicos, as pegadinhas que mais caem e, no fim, 3 questões estilo prova com gabarito comentado.`;
+  location.hash = '#/ia';
+}
+
+// ---- Lembrete automático: de tempos em tempos pede para revisar um assunto ----
+function fecharLembrete() { $('#lembrete')?.remove(); }
+async function verificarLembrete() {
+  if (crono.fase === 'foco' && !crono.pausado) return; // não atrapalha o bloco de foco; aparece na pausa
+  if ($('#lembrete')) return;
+  let r;
+  try { r = await api('revisoes/lembrete'); } catch { return; }
+  if (!r.sugestao) return;
+  const x = r.sugestao;
+  document.body.insertAdjacentHTML('beforeend', `<div id="lembrete" class="lembrete"><button class="fechar" onclick="fecharLembrete()">✕</button>
+    <div class="dica">🔔 Hora de revisar${r.total > 1 ? ` · <a href="#/revisoes" onclick="fecharLembrete()">ver as ${r.total} sugestões</a>` : ''}</div>
+    <div class="corpo">${htmlSugestao(x, true)}</div></div>`);
+  bip();
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    const n = new Notification('🔔 Hora de revisar: ' + x.assunto, { body: x.motivo });
+    n.onclick = () => { window.focus(); n.close(); };
+  }
+}
+setTimeout(verificarLembrete, 20000); setInterval(verificarLembrete, 3 * 60000);
+
 async function revisei(aula, etapa, b) {
   b.disabled = true;
   await api('revisoes', { json: { aula_id: aula, etapa } });

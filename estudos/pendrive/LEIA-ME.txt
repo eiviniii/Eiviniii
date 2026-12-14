@@ -116,6 +116,13 @@ FLASHCARDS .... Cartoes com revisao espacada (estilo Anki). Crie na mao,
                 espaco mostra a resposta; teclas 1 a 4 avaliam.
 REVISOES ...... Toda aula marcada como estudada volta para revisar depois
                 de 1, 7 e 30 dias. O numero vermelho no menu avisa.
+                REVISAO INTELIGENTE: o sistema separa assuntos com
+                DIFICULDADE (muitos erros nas questoes, flashcards ou na
+                plataforma) e ANTIGOS (aula vista ha mais de 45 dias,
+                materia parada ha 2 semanas). De tempos em tempos aparece
+                um lembrete "Hora de revisar" (na pagina e, com a
+                extensao, como notificacao do navegador). Nao aparece
+                durante o foco do cronometro. Intervalo: Configuracoes.
 CRONOMETRO .... Na barra lateral (Pomodoro 25/5, ajustavel na engrenagem).
                 Escolha a materia e clique em Comecar. O tempo vai para o
                 Painel, o Diario e a meta diaria (Configuracoes).

@@ -85,3 +85,7 @@ textarea.editor { min-height: 52vh; resize: vertical; font-size: 15px; line-heig
 .hoje-grade a { display: block; text-decoration: none; color: var(--texto); border: 1px solid var(--borda); border-radius: 10px; padding: 10px 12px; }
 .hoje-grade a:hover { border-color: var(--pri); } .hoje-grade .n { font-size: 24px; font-weight: 700; } .hoje-grade .alerta .n { color: var(--erro); }
 .contagem { font-weight: 700; color: var(--pri); white-space: nowrap; }
+.tag.t-dif { background: var(--erro-claro); color: var(--erro); border-color: transparent; } .tag.t-antigo { background: #f1ecff; color: #6a4bc4; border-color: transparent; }
+.lembrete { position: fixed; right: 18px; bottom: 18px; z-index: 9; width: min(470px, calc(100% - 36px)); background: var(--card); border: 1px solid var(--pri);
+  border-radius: var(--raio); box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 14px 16px; animation: subir .3s ease-out; }
+@keyframes subir { from { transform: translateY(20px); opacity: 0; } }
