@@ -19,7 +19,7 @@ import (
 
 func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.6"})
+		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": versaoAtual})
 	})
 	m.HandleFunc("POST /api/painel", postPainel)
 	m.HandleFunc("GET /api/painel", getPainel)
@@ -50,6 +50,7 @@ func registrarRotas(m *http.ServeMux) {
 
 	m.HandleFunc("GET /api/config", getConfigAPI)
 	m.HandleFunc("POST /api/config", postConfigAPI)
+	m.HandleFunc("POST /api/desligar", postDesligar)
 	m.HandleFunc("POST /api/ia", postIA)
 	registrarExtras(m)
 	registrarMeus(m)

@@ -90,6 +90,11 @@ async function iniciarAjustes() {
   $('#horaLembrete').onchange = () => salvarAjustes({ horaLembrete: $('#horaLembrete').value });
   $('#linkAtalhos').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: 'chrome://extensions/shortcuts' }); };
   $('#versaoExt').textContent = 'Extensão versão ' + chrome.runtime.getManifest().version;
+  enviar({ tipo: 'status' }).then((st) => {
+    const v = st?.versao || '?';
+    $('#versaoExt').innerHTML = `Extensão ${chrome.runtime.getManifest().version} · Programa do pendrive ${esc(v)}` +
+      (parseFloat(v) < 1.6 ? ' <b class="erro">— versão antiga aberta! Rode PARAR-ESTUDOS e depois INICIAR-ESTUDOS.</b>' : ' ✔');
+  }).catch(() => {});
   $('#servidor').value = (await chrome.storage.local.get('servidor')).servidor || '';
   $('#salvarOp').onclick = async () => { await chrome.storage.local.set({ servidor: $('#servidor').value.trim().replace(/\/$/, '') }); $('#opMsg').textContent = 'Salvo ✔'; };
   $('#bExportar').onclick = async () => {

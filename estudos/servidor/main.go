@@ -70,7 +70,13 @@ func main() {
 	// programa e fechava — e o início automático repetia isso sem parar.
 	var ln net.Listener
 	for p := *porta; p < *porta+20; p++ {
-		if ehNossoServidor(p) {
+		if nosso, versao := ehNossoServidor(p); nosso && versao != versaoAtual {
+			// uma versão ANTIGA ficou aberta (minimizada): fecha ela e assume a porta,
+			// senão você continua usando o programa velho mesmo depois de atualizar o pendrive
+			fmt.Printf("Versão antiga (%s) aberta na porta %d: fechando para abrir a %s…\n", versao, p, versaoAtual)
+			fecharVersaoAntiga(p)
+		}
+		if nosso, _ := ehNossoServidor(p); nosso {
 			fmt.Printf("O sistema já está aberto em http://localhost:%d\n", p)
 			if !*semNavegador {
 				abrirNavegador(fmt.Sprintf("http://localhost:%d", p))
@@ -175,17 +181,43 @@ const assinatura = "estudos-pendrive"
 
 var portaAtual int
 
-// ehNossoServidor: a porta responde e é este sistema (e não outro programa)?
-func ehNossoServidor(porta int) bool {
+const versaoAtual = "1.6"
+
+// ehNossoServidor: a porta responde e é este sistema (e não outro programa)? Devolve também a versão dele.
+func ehNossoServidor(porta int) (bool, string) {
 	c := http.Client{Timeout: 1500 * time.Millisecond}
 	r, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/api/status", porta))
 	if err != nil {
-		return false
+		return false, ""
 	}
 	defer r.Body.Close()
 	var st struct {
-		App string `json:"app"`
+		App    string `json:"app"`
+		Versao string `json:"versao"`
 	}
 	json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&st)
-	return st.App == assinatura
+	return st.App == assinatura, st.Versao
+}
+
+// fecharVersaoAntiga: pede para a versão aberta sair; as antigas não sabem, então encerra o processo.
+func fecharVersaoAntiga(porta int) {
+	c := http.Client{Timeout: 2 * time.Second}
+	if r, err := c.Post(fmt.Sprintf("http://127.0.0.1:%d/api/desligar", porta), "application/json", strings.NewReader("{}")); err == nil {
+		r.Body.Close()
+	}
+	for i := 0; i < 10; i++ {
+		if nosso, _ := ehNossoServidor(porta); !nosso {
+			return
+		}
+		if i == 2 && runtime.GOOS == "windows" {
+			// todos os estudos.exe menos este
+			exec.Command("taskkill", "/F", "/IM", "estudos.exe", "/FI", fmt.Sprintf("PID ne %d", os.Getpid())).Run()
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func postDesligar(w http.ResponseWriter, r *http.Request) {
+	responder(w, map[string]any{"ok": true})
+	go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
 }
