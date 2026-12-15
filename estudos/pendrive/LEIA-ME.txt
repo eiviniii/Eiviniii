@@ -145,8 +145,24 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
-12) NOVIDADES DA VERSAO 1.7
+12) NOVIDADES DA VERSAO 1.7 (e 1.7.1)
 ----------------------------------------------------------
+1.7.1 ......... PDF da SEGUNDA ABA: quando o material abre numa aba
+                nova com o botao de baixar no canto de cima, a extensao
+                agora manda o proprio navegador baixar (igual ao botao)
+                para Downloads\EstudosPendrive-temp, e o programa pega
+                o arquivo de la, guarda no pendrive e apaga o temporario.
+                Tambem funciona com links do Google Drive.
+                Se ainda aparecer "Nenhum arquivo encontrado", a janelinha
+                mostra "O que aconteceu": mande um print disso.
+ONDE ACHAR .... Painel: quadro "Novidades da versao 1.7" com os botoes.
+                Edital: cada edital tem "Baixar em PDF" no cartao.
+                Calendario e Agenda/Google: quadro "Levar para o Google
+                Agenda / Samsung / celular".
+                Embaixo do menu aparece "Programa versao 1.7.1". Se nao
+                aparecer, o programa ANTIGO ainda esta aberto: rode
+                PARAR-ESTUDOS, copie os arquivos novos e rode
+                INICIAR-ESTUDOS (depois Ctrl+F5 no navegador).
 EDITAL EM PDF . Na pagina do edital, botao "Baixar resumo em PDF".
                 Abre uma pagina pronta para folha A4 com: numeros
                 principais, inscricao (periodo, taxa, isencao),

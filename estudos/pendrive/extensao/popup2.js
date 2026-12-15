@@ -93,7 +93,10 @@ async function iniciarAjustes() {
   enviar({ tipo: 'status' }).then((st) => {
     const v = st?.versao || '?';
     $('#versaoExt').innerHTML = `Extensão ${chrome.runtime.getManifest().version} · Programa do pendrive ${esc(v)}` +
-      (parseFloat(v) < 1.7 ? ' <b class="erro">— versão antiga aberta! Rode PARAR-ESTUDOS e depois INICIAR-ESTUDOS.</b>' : ' ✔');
+      (versaoMenor(v, '1.7.1') ? ' <b class="erro">— versão antiga aberta! Rode PARAR-ESTUDOS e depois INICIAR-ESTUDOS.</b>' : ' ✔');
+    // aviso bem à vista no topo: com o programa antigo os PDFs não chegam ao pendrive e as telas novas não aparecem
+    if (v !== '?' && versaoMenor(v, '1.7.1') && !document.querySelector('#avisoVersao')) document.body.insertAdjacentHTML('afterbegin',
+      `<div id="avisoVersao" style="background:#fdecea;color:#b42318;padding:8px 10px;font-size:12px;border-bottom:1px solid #f5c2c0">⚠️ O programa aberto no computador é a versão <b>${esc(v)}</b> (antiga). Feche-o com <b>PARAR-ESTUDOS</b>, copie a pasta nova do pendrive por cima e abra <b>INICIAR-ESTUDOS</b>. Sem isso os PDFs não são salvos e as telas novas (edital em PDF, calendário) não aparecem.</div>`);
   }).catch(() => {});
   $('#servidor').value = (await chrome.storage.local.get('servidor')).servidor || '';
   $('#salvarOp').onclick = async () => { await chrome.storage.local.set({ servidor: $('#servidor').value.trim().replace(/\/$/, '') }); $('#opMsg').textContent = 'Salvo ✔'; };
@@ -219,3 +222,9 @@ async function iniciarFoco() {
 
 window.depoisDeConectar = () => carregarAbaHoje();
 iniciarAjustes().then(iniciarFoco);
+
+function versaoMenor(a, b) {
+  const x = String(a).split('.').map((n) => parseInt(n) || 0), y = String(b).split('.').map((n) => parseInt(n) || 0);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return false;
+}

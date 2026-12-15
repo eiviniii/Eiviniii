@@ -1,0 +1,122 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// PastaTempNavegador é a subpasta (dentro de Downloads) onde a extensão manda o navegador baixar
+// os materiais que ela não consegue ler direto (PDF aberto no visualizador do Chrome, Google Drive…).
+const PastaTempNavegador = "EstudosPendrive-temp"
+
+var extsDisco = map[string]bool{".pdf": true, ".png": true, ".jpg": true, ".jpeg": true, ".webp": true,
+	".pptx": true, ".ppt": true, ".docx": true, ".doc": true, ".zip": true, ".xlsx": true}
+
+// conferirArquivoDisco só aceita arquivos recém-baixados: da pasta temporária da extensão, ou (quando outro
+// programa/extensão de downloads mudou o nome) um arquivo de poucos minutos informado pela própria extensão.
+func conferirArquivoDisco(caminho string, daExtensao bool) (os.FileInfo, error) {
+	if caminho == "" || !filepath.IsAbs(caminho) {
+		return nil, errors.New("caminho inválido")
+	}
+	limpo := filepath.Clean(caminho)
+	naPastaTemp := strings.EqualFold(filepath.Base(filepath.Dir(limpo)), PastaTempNavegador)
+	if !naPastaTemp && !daExtensao {
+		return nil, errors.New("só aceito arquivos da pasta " + PastaTempNavegador)
+	}
+	if !extsDisco[strings.ToLower(filepath.Ext(limpo))] {
+		return nil, errors.New("tipo de arquivo não aceito")
+	}
+	st, err := os.Lstat(limpo)
+	if err != nil {
+		return nil, errors.New("o arquivo baixado não foi encontrado")
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("não é um arquivo")
+	}
+	if !naPastaTemp && time.Since(st.ModTime()) > 15*time.Minute {
+		return nil, errors.New("arquivo antigo demais")
+	}
+	if time.Since(st.ModTime()) > 2*time.Hour {
+		return nil, errors.New("arquivo antigo demais")
+	}
+	if st.Size() > 300<<20 {
+		return nil, errors.New("arquivo grande demais")
+	}
+	return st, nil
+}
+
+// pareceHTML: o navegador baixou uma página (login, visualizador) em vez do arquivo
+func pareceHTML(cab []byte) bool {
+	c := strings.ToLower(strings.TrimSpace(string(cab)))
+	return strings.HasPrefix(c, "<!doctype html") || strings.HasPrefix(c, "<html") || strings.HasPrefix(c, "<head")
+}
+
+// POST /api/arquivos/disco — a extensão baixou o arquivo pelo navegador (igual ao botão "baixar")
+// para Downloads/EstudosPendrive-temp; aqui o programa pega o arquivo de lá, guarda no pendrive e apaga o temporário.
+func postArquivoDisco(w http.ResponseWriter, r *http.Request) {
+	var p map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		falha(w, err, 400)
+		return
+	}
+	caminho := filepath.Clean(p["caminho"])
+	origem := r.Header.Get("Origin")
+	daExtensao := strings.HasPrefix(origem, "chrome-extension://") || strings.HasPrefix(origem, "moz-extension://")
+	if _, err := conferirArquivoDisco(caminho, daExtensao); err != nil {
+		falha(w, err, 400)
+		return
+	}
+	dados, err := os.ReadFile(caminho)
+	if err != nil {
+		falha(w, err, 500)
+		return
+	}
+	if pareceHTML(dados[:min(len(dados), 64)]) {
+		if strings.EqualFold(filepath.Base(filepath.Dir(caminho)), PastaTempNavegador) {
+			os.Remove(caminho)
+		}
+		falha(w, errors.New("o navegador baixou uma página, não o arquivo (precisa estar logado?)"), 400)
+		return
+	}
+	nome := strings.TrimSpace(p["nome"])
+	if nome == "" {
+		nome = filepath.Base(caminho)
+	}
+	if filepath.Ext(nome) == "" {
+		nome += strings.ToLower(filepath.Ext(caminho))
+	}
+	// reaproveita o mesmo caminho do envio normal (hash, pasta da matéria, aula, resumo automático)
+	var corpo bytes.Buffer
+	mw := multipart.NewWriter(&corpo)
+	for _, k := range []string{"materia", "tipo", "aula_url", "aula_titulo", "aula_id", "origem_url", "tags"} {
+		if v := p[k]; v != "" {
+			mw.WriteField(k, v)
+		}
+	}
+	mw.WriteField("nome", nome)
+	fw, _ := mw.CreateFormFile("arquivo", nome)
+	fw.Write(dados)
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/api/arquivos", &corpo)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	postArquivo(rec, req)
+	if rec.Code == http.StatusOK && strings.EqualFold(filepath.Base(filepath.Dir(caminho)), PastaTempNavegador) {
+		os.Remove(caminho) // era só temporário (fora da pasta temporária quem apaga é a extensão)
+		os.Remove(filepath.Dir(caminho))
+	}
+	for k, v := range rec.Header() {
+		w.Header()[k] = v
+	}
+	w.WriteHeader(rec.Code)
+	io.Copy(w, rec.Body)
+}

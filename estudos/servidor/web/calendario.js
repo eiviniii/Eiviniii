@@ -69,3 +69,40 @@ rotas.painel = async () => {
   await _painelCal();
   if (!app.querySelector('#atalhoAgenda')) app.querySelector('h1')?.insertAdjacentHTML('afterend', `<p class="linha" id="atalhoAgenda"><a class="btn peq" href="#/diario">📅 Calendário</a><a class="btn peq" href="${ICS_TUDO}">📥 Exportar para Google/celular</a><a class="btn peq" href="#/config/google">🔗 Google Agenda automático</a></p>`);
 };
+
+// ---------- achar fácil (v1.7b): versão no menu, novidades no painel, PDF nos cartões de edital, exportar na Agenda ----------
+api('status').then((s) => {
+  if (s?.versao && !document.querySelector('#versaoPrograma')) document.querySelector('#status')?.insertAdjacentHTML('afterend', `<div id="versaoPrograma" class="status" style="opacity:.7">Programa versão ${esc(s.versao)}</div>`);
+}).catch(() => {});
+
+const _painelNovidades17 = rotas.painel;
+rotas.painel = async () => {
+  await _painelNovidades17();
+  if (localStorage.getItem('novidades-1.7-fechado') || app.querySelector('#novidades17')) return;
+  const editais = await api('editais').catch(() => []);
+  const ed = editais[0];
+  app.querySelector('h1')?.insertAdjacentHTML('afterend', `<div class="card" id="novidades17" style="border-left:4px solid var(--pri)">
+    <div class="linha" style="justify-content:space-between"><b>🆕 Novidades da versão 1.7</b><button class="btn peq" onclick="localStorage.setItem('novidades-1.7-fechado','1');this.closest('.card').remove()">✕ fechar</button></div>
+    <div class="linha" style="margin-top:8px">
+      ${ed ? `<a class="btn pri" href="/edital-pdf.html?id=${ed.id}" target="_blank">📥 Resumo do edital em PDF${editais.length > 1 ? ` (${esc(ed.concurso || ed.nome)})` : ''}</a>` : '<a class="btn" href="#/edital">📜 Mandar o edital (depois baixe em PDF)</a>'}
+      <a class="btn" href="${ICS_TUDO}">📲 Exportar calendário (Google/Samsung)</a>
+      <a class="btn" href="#/config/google">🔗 Google Agenda automático</a>
+      <a class="btn" href="#/diario">📅 Calendário com as matérias do dia</a>
+      <a class="btn" href="#/resumos">✨ Resumos no meu estilo</a></div></div>`);
+};
+
+const _editalLista17 = rotas.edital;
+rotas.edital = async (id, sub) => {
+  await _editalLista17(id, sub);
+  if (id) return;
+  app.querySelectorAll('.ed-card').forEach((c) => {
+    const m = (c.getAttribute('onclick') || '').match(/#\/edital\/(\d+)/);
+    if (m) c.insertAdjacentHTML('beforeend', `<a class="btn peq pri" style="margin-top:8px" href="/edital-pdf.html?id=${m[1]}" target="_blank" onclick="event.stopPropagation()">📥 Baixar em PDF</a>`);
+  });
+};
+
+const _agenda17 = rotas.agenda;
+rotas.agenda = async (editalId) => {
+  await _agenda17(editalId);
+  if (!app.querySelector('.cal-google')) app.querySelector('h1')?.insertAdjacentHTML('afterend', barraGoogle());
+};

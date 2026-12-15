@@ -35,6 +35,7 @@ func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("POST /api/aulas/{id}/anotacao", postAnotacao)
 
 	m.HandleFunc("POST /api/arquivos", postArquivo)
+	m.HandleFunc("POST /api/arquivos/disco", postArquivoDisco)
 	m.HandleFunc("GET /api/arquivos", getArquivos)
 	m.HandleFunc("DELETE /api/arquivos/{id}", delArquivo)
 	m.HandleFunc("GET /api/materias", getMaterias)

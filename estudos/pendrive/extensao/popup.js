@@ -63,11 +63,11 @@ async function carregarMateriais(mostrarLista = true) {
   if (r.titulo) { $('#infoTitulo').textContent = r.titulo; $('#infoAula').textContent = `${mat || 'matéria?'}${r.aula?.encontrada ? ` · Semana ${r.aula.semana} do cronograma` : ''}`; }
   if (!mostrarLista) return r;
   const tipos = ['Apresentação', 'Exercícios', 'Mapa mental', 'Outros'];
-  const icone = (it) => it.bytes ? '💾' : it.pagina ? '🌐' : '🔗';
+  const icone = (it) => it.bytes || it.disco ? '💾' : it.pagina ? '🌐' : '🔗';
   const falhas = r.itens.filter((it) => it.falhou);
   const bons = r.itens.map((it, i) => [it, i]).filter(([it]) => !it.falhou);
   $('#listaMat').innerHTML = (bons.length ? bons.map(([it, i]) => `<div class="item"><input type="checkbox" data-i="${i}" ${it.tipo !== 'Outros' ? 'checked' : ''}>
-    <span style="flex:1" title="${it.bytes ? 'arquivo já capturado' : it.pagina ? 'abre o visualizador escondido e pega o arquivo' : 'link do arquivo'}">${icone(it)} ${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') : '') +
+    <span style="flex:1" title="${it.bytes || it.disco ? 'arquivo já capturado' : it.pagina ? 'abre o visualizador escondido e pega o arquivo' : 'link do arquivo'}">${icone(it)} ${esc(it.nome)}</span><select data-t="${i}">${tipos.map((t) => `<option ${t === it.tipo ? 'selected' : ''}>${t}</option>`).join('')}</select></div>`).join('') : '') +
     (falhas.length ? `<div class="dica erro">Não achei o arquivo de: ${falhas.map((f) => esc(f.nome)).join(', ')}. Abra o material no site e use “💾 Salvar o que está aberto” abaixo.</div>` : '') +
     (bons.length ? '<div class="linha"><button class="pri" id="bConfirma">Baixar selecionados para o pendrive</button></div>' : '');
   if (!bons.length && !falhas.length) $('#listaMat').innerHTML +=
@@ -133,7 +133,8 @@ $('#bMat').onclick = () => ocupado($('#bMat'), async () => {
   mostrar('Abrindo cada material para achar o arquivo… (não clique na página)');
   await carregarMateriais(true);
   const n = materiaisAchados.itens.filter((x) => !x.falhou).length;
-  mostrar(n ? `Encontrei ${n} arquivo(s). Confira os tipos e clique em baixar.` : 'Nenhum arquivo encontrado.', n ? '' : 'erro');
+  const diag = (materiaisAchados.diagnostico || []).slice(0, 6);
+  mostrar(n ? `Encontrei ${n} arquivo(s). Confira os tipos e clique em baixar.` : 'Nenhum arquivo encontrado.' + (diag.length ? `<div class="dica">O que aconteceu (mande um print disto se precisar):<br>${diag.map(esc).join('<br>')}</div>` : ''), n ? '' : 'erro');
 });
 
 $('#bProx').onclick = () => ocupado($('#bProx'), async () => {

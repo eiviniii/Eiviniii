@@ -189,6 +189,54 @@ async function colherArquivos(tabId, desde = 0, ate = Infinity) {
 }
 
 async function blobDeDataUrl(d) { return (await fetch(d)).blob(); }
+const dataUrlDe = (blob) => new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = () => ok(''); fr.readAsDataURL(blob); });
+
+// Google Drive / Docs: o visualizador é uma página; este é o endereço do arquivo de verdade
+function urlDireta(u) {
+  try {
+    const x = new URL(u);
+    let m;
+    if (/(^|\.)drive\.google\.com$/.test(x.hostname)) {
+      const id = (x.pathname.match(/\/file\/d\/([\w-]{10,})/) || [])[1] || x.searchParams.get('id');
+      if (id) return `https://drive.google.com/uc?export=download&id=${id}`;
+    }
+    if (x.hostname === 'docs.google.com' && (m = x.pathname.match(/^\/(presentation|document|spreadsheets)\/d\/([\w-]{10,})/)))
+      return `https://docs.google.com/${m[1]}/d/${m[2]}/export${m[1] === 'spreadsheets' ? '?format=pdf' : '/pdf'}`;
+  } catch {}
+  return '';
+}
+
+// Último recurso, e o mais parecido com você clicando em "baixar": o PRÓPRIO navegador baixa o arquivo
+// (com a sua sessão, igual ao botão do visualizador de PDF) para Downloads/EstudosPendrive-temp,
+// e o programa do pendrive pega o arquivo de lá e apaga o temporário.
+const PASTA_TEMP = 'EstudosPendrive-temp';
+const baixandoAgora = new Set();
+const downloadNosso = (item) => item.byExtensionId === chrome.runtime.id || baixandoAgora.has(item.url) || baixandoAgora.has(item.finalUrl);
+async function esperarDownload(id, limite = 180000) {
+  const fim = Date.now() + limite;
+  while (Date.now() < fim) {
+    const [it] = await chrome.downloads.search({ id });
+    if (!it) throw new Error('o download foi cancelado');
+    if (it.state === 'complete') {
+      if (/text\/html/i.test(it.mime || '')) { chrome.downloads.removeFile(id).catch(() => {}); chrome.downloads.erase({ id }).catch(() => {}); throw new Error('o navegador baixou uma página, não o arquivo'); }
+      return { disco: it.filename, tipo: it.mime || '', final: it.finalUrl || it.url, disp: '', downloadId: id, nomeOriginal: (it.filename || '').split(/[\\/]/).pop().replace(/^\d{10,}-/, '') };
+    }
+    if (it.state === 'interrupted') throw new Error('o download falhou (' + (it.error || '?') + ')');
+    await dormir(400);
+  }
+  chrome.downloads.cancel(id).catch(() => {});
+  throw new Error('o download demorou demais');
+}
+async function baixarPeloNavegador(url, sugestao = '') {
+  let nome = (sugestao || '').replace(/[\\/:*?"<>|~]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!nome) { try { nome = decodeURIComponent(new URL(url).pathname.split('/').pop()).replace(/[\\/:*?"<>|~]+/g, ' ').slice(0, 80); } catch {} }
+  if (!/\.(pdf|pptx?|docx?|png|jpe?g|webp|zip|xlsx)$/i.test(nome)) nome = (nome || 'material') + '.pdf';
+  baixandoAgora.add(url); // o interceptador não deve pegar este (é nosso)
+  try {
+    const id = await chrome.downloads.download({ url, filename: `${PASTA_TEMP}/${Date.now()}-${nome}`, conflictAction: 'uniquify', saveAs: false });
+    return await esperarDownload(id);
+  } finally { setTimeout(() => baixandoAgora.delete(url), 3000); }
+}
 
 // abre um link (visualizador do site) numa aba escondida, espera carregar e pega o arquivo de lá
 async function colherDeAba(url, espera = 9000, origemTab = null) {
@@ -200,11 +248,15 @@ async function colherDeAba(url, espera = 9000, origemTab = null) {
 // lê o arquivo de uma aba de visualizador (a que o site abriu ou uma que nós abrimos):
 // 1) a aba é o próprio PDF (https ou blob:)  2) bytes que a página baixou  3) iframe/embed/link de download
 // 4) o botão "Baixar"/"Download" lá em cima: se for link, baixa o link; se for botão, clica e pega o que a página baixar
+const diagnosticoAbas = {};
+function diag(tabId, txt) { (diagnosticoAbas[tabId] = diagnosticoAbas[tabId] || []).push(txt); }
 async function colherNaAba(tabId, espera = 9000, origemTab = null) {
   const fim = Date.now() + espera;
+  const nDownloads = downloadsColetados.length;
   let achados = [], clicouBaixar = false, tentouDireto = '';
   while (Date.now() < fim) {
     await dormir(900);
+    if (downloadsColetados.length > nDownloads) { await Promise.allSettled(downloadsColetados.slice(nDownloads).map((d) => d.pronto)); break; } // o botão "baixar" do site funcionou
     const t = await chrome.tabs.get(tabId).catch(() => null);
     if (!t) break;
     const u = t.url || t.pendingUrl || '';
@@ -217,12 +269,26 @@ async function colherNaAba(tabId, espera = 9000, origemTab = null) {
           if (d && !/text\/html/i.test(d.tipo)) return [{ blob: await blobDeDataUrl(d.dataUrl), tipo: d.tipo || 'application/pdf', disp: '', final: u, viaUrl: u }];
         } catch {}
       }
+      if (tentouDireto !== u && t.status === 'complete') {
+        tentouDireto = u;
+        try { return [{ ...(await baixarPeloNavegador(u)), viaUrl: u }]; } catch (e) { diag(tabId, 'blob: ' + e.message); }
+      }
       continue;
     }
     // a aba é o arquivo (visualizador de PDF do navegador), mesmo sem ".pdf" no endereço
     if (/^https?:/.test(u) && tentouDireto !== u && t.status === 'complete') {
       tentouDireto = u;
-      try { const a = await baixar(origemTab, u); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: u }]; } catch {}
+      diag(tabId, 'aba: ' + u.slice(0, 140));
+      const direta = urlDireta(u);
+      for (const x of [direta, u].filter(Boolean)) {
+        try { const a = await baixar(origemTab, x); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: u }]; } catch (e) { diag(tabId, 'leitura direta: ' + e.message); }
+      }
+      // a aba é o visualizador de PDF do navegador (botão de baixar no canto de cima) ou o Google Drive:
+      // manda o navegador baixar, como se fosse o botão
+      const ehPdf = await chrome.scripting.executeScript({ target: { tabId }, func: () => document.contentType }).then((r) => /pdf|octet-stream/i.test(r?.[0]?.result || '')).catch(() => true);
+      if (direta || ehPdf) {
+        try { return [{ ...(await baixarPeloNavegador(direta || u)), viaUrl: u }]; } catch (e) { diag(tabId, 'download pelo navegador: ' + e.message); }
+      }
     }
     await instalarEspiao(tabId).catch(() => {});
     achados = await colherArquivos(tabId).catch(() => []);
@@ -243,7 +309,11 @@ async function colherNaAba(tabId, espera = 9000, origemTab = null) {
       await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => {
         const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
         const b = [...document.querySelectorAll('a,button,[role=button]')].find((e) => vis(e) && /baixar|download/i.test([e.innerText, e.getAttribute('aria-label'), e.title].join(' ')));
-        b?.click();
+        if (!b) return;
+        // clique "de verdade" (alguns sites só reagem a mousedown/mouseup)
+        const r = b.getBoundingClientRect(), o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2, button: 0 };
+        for (const tp of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) b.dispatchEvent(new (tp.startsWith('pointer') ? PointerEvent : MouseEvent)(tp, o));
+        b.click();
       } }).catch(() => {});
     }
   }
@@ -405,7 +475,7 @@ async function visitarAula(tabId, a, opc) {
   if (opc.baixar) {
     const r = await lerAulaAtual(tabId).catch(() => null);
     if (r) {
-      const itens = r.itens.filter((x) => x.url || x.bytes);
+      const itens = r.itens.filter((x) => x.url || x.bytes || x.disco);
       if (itens.length) {
         const res = await baixarTodos(tabId, itens, { materia: info.materia || r.materia || a.materia || '', aula_url: pag.aula_url, titulo: a.titulo, aula_id: info.id, silencioso: true });
         pdfs = res.filter((x) => x.ok).length; falhas = res.filter((x) => !x.ok).length;
@@ -454,39 +524,66 @@ async function lerAulaAtual(tabId) {
   const previa = await noSite(tabId, 'lerMateriais').catch(() => ({}));
   // durante os cliques: downloads "de verdade" do site também vão para o pendrive
   const { interceptar: antes } = await chrome.storage.session.get('interceptar');
-  await chrome.storage.session.set({ interceptar: { materia: previa.materia || '', aula_url: previa.aula_url, titulo: previa.titulo, tabId, expira: Date.now() + 90e3, silencioso: true } });
+  await chrome.storage.session.set({ interceptar: { materia: previa.materia || '', aula_url: previa.aula_url, titulo: previa.titulo, tabId, expira: Date.now() + 180e3, silencioso: true, coletar: true } });
+  const nDownloads = downloadsColetados.length;
   const abasNovas = [];
-  const novaAba = (t) => { if (t.openerTabId === tabId) abasNovas.push({ id: t.id, t: Date.now() }); };
+  const abasAntes = new Set((await chrome.tabs.query({})).map((t) => t.id));
+  // aba aberta pela aula, ou pela aba que a aula abriu antes (o navegador costuma marcar como "dona" a aba ativa)
+  const daAula = (t) => t.id !== tabId && !abasAntes.has(t.id) && (t.openerTabId === tabId || abasNovas.some((a) => a.id === t.openerTabId));
+  const novaAba = (t) => { if (daAula(t) && !abasNovas.some((a) => a.id === t.id)) { abasNovas.push({ id: t.id, t: Date.now() }); chrome.tabs.update(tabId, { active: true }).catch(() => {}); } };
   chrome.tabs.onCreated.addListener(novaAba);
+  const janelaDe = (t) => (r?.janelas || []).find((j) => t >= j.t0 && t <= j.t1) || (r?.janelas || []).find((j) => t >= j.t0 - 300 && t <= j.t1 + 300);
+  async function lerAbasNovas() {
+    // 2) abas que o site abriu (visualizador em outra aba)
+    // lê o arquivo na PRÓPRIA aba que o site abriu (ela já tem a sessão e o endereço certo, inclusive blob:) e depois fecha
+    if (abasNovas.length) diagnostico.push(`o site abriu ${abasNovas.length} aba(s)`);
+    for (const a of abasNovas) {
+      const t = await chrome.tabs.get(a.id).catch(() => null);
+      if (!t) { diagnostico.push('uma aba fechou sozinha'); continue; }
+      const url = t.url || t.pendingUrl || '';
+      const arqs = await colherNaAba(a.id, 15000, tabId).catch(() => []);
+      diagnostico.push(...(diagnosticoAbas[a.id] || [])); delete diagnosticoAbas[a.id];
+      if (!arqs.length) diagnostico.push('nada na aba ' + url.slice(0, 100));
+      chrome.tabs.remove(a.id).catch(() => {});
+      chrome.tabs.update(tabId, { active: true }).catch(() => {});
+      const j = janelaDe(a.t);
+      for (const x of arqs) {
+        if (x.disco) { capturas.push({ disco: x.disco, downloadId: x.downloadId, tipoMime: x.tipo, url: x.viaUrl || url, tipo: j?.tipo || 'Outros', janela: j?.k ?? -1 }); continue; }
+        const dataUrl = await dataUrlDe(x.blob);
+        capturas.push({ dataUrl, tipoMime: x.tipo, url: x.viaUrl || x.final || url, tipo: j?.tipo || 'Outros', janela: j?.k ?? -1 });
+      }
+    }
+  }
   let r;
-  try { r = await noSite(tabId, 'lerMateriais', { clicar: true }); }
-  finally {
-    chrome.tabs.onCreated.removeListener(novaAba);
+  const capturas = [], diagnostico = [];
+  try {
+    try {
+      r = await noSite(tabId, 'lerMateriais', { clicar: true });
+      await dormir(1500); // a aba do último material pode abrir um pouco depois do clique
+      // garantia: abas abertas pela aula que o evento não pegou
+      for (const t of await chrome.tabs.query({})) if (daAula(t) && !abasNovas.some((a) => a.id === t.id)) abasNovas.push({ id: t.id, t: Date.now() });
+    } finally { chrome.tabs.onCreated.removeListener(novaAba); }
+    await lerAbasNovas();
+    // downloads de verdade que o site (ou o botão "baixar" da outra aba) fez durante a leitura
+    await dormir(800);
+    const meus = downloadsColetados.splice(nDownloads);
+    for (const d of meus) {
+      try {
+        const x = await d.pronto;
+        const j = janelaDe(d.t);
+        if (x.disco) capturas.push({ disco: x.disco, downloadId: x.downloadId, tipoMime: x.tipo, url: d.url, nomeArq: x.nomeOriginal, tipo: j?.tipo || tipoPorNome(x.nomeOriginal || d.url), janela: j?.k ?? -1 });
+        else capturas.push({ dataUrl: await dataUrlDe(x.blob), tipoMime: x.tipo, url: d.url, tipo: j?.tipo || tipoPorNome(d.url), janela: j?.k ?? -1 });
+      } catch (e) { diagnostico.push('download: ' + e.message); }
+    }
+  } finally {
     if (antes && antes.expira > Date.now()) await chrome.storage.session.set({ interceptar: antes });
     else await chrome.storage.session.remove('interceptar');
   }
-  const janelaDe = (t) => (r.janelas || []).find((j) => t >= j.t0 - 300 && t <= j.t1 + 300);
   // 1) bytes guardados pelo espião em cada clique
   const pegos = await colherArquivos(tabId, (r.janelas?.[0]?.t0 || Date.now()) - 300);
-  const capturas = [];
   for (const x of pegos) {
     const j = janelaDe(x.t);
     capturas.push({ dataUrl: x.dataUrl, tipoMime: x.tipo, url: x.url, nomeArq: x.nome, tipo: j?.tipo || tipoPorNome(x.nome || x.url), janela: j?.k ?? -1 });
-  }
-  // 2) abas que o site abriu (visualizador em outra aba)
-  // lê o arquivo na PRÓPRIA aba que o site abriu (ela já tem a sessão e o endereço certo, inclusive blob:) e depois fecha
-  for (const a of abasNovas) {
-    const t = await chrome.tabs.get(a.id).catch(() => null);
-    if (!t) continue;
-    const url = t.url || t.pendingUrl || '';
-    const arqs = await colherNaAba(a.id, 12000, tabId).catch(() => []);
-    chrome.tabs.remove(a.id).catch(() => {});
-    chrome.tabs.update(tabId, { active: true }).catch(() => {});
-    const j = janelaDe(a.t);
-    for (const x of arqs) {
-      const dataUrl = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(x.blob); });
-      capturas.push({ dataUrl, tipoMime: x.tipo, url: x.viaUrl || x.final || url, tipo: j?.tipo || 'Outros', janela: j?.k ?? -1 });
-    }
   }
   // um arquivo capturado por bytes substitui o link/aviso de falha do mesmo clique
   const janelasComBytes = new Set(capturas.map((c) => c.janela));
@@ -494,9 +591,10 @@ async function lerAulaAtual(tabId) {
   const porJanela = {};
   for (const c of capturas) {
     const n = (porJanela[c.janela] = (porJanela[c.janela] || 0) + 1);
-    itens.push({ url: c.url || '', bytes: c.dataUrl, tipoMime: c.tipoMime, tipo: c.tipo, nome: c.nomeArq || `${c.tipo} - ${r.titulo}${n > 1 ? ` (${n})` : ''}` });
+    itens.push({ url: c.url || '', bytes: c.dataUrl, disco: c.disco, downloadId: c.downloadId, tipoMime: c.tipoMime, tipo: c.tipo, nome: c.nomeArq || `${c.tipo} - ${r.titulo}${n > 1 ? ` (${n})` : ''}` });
   }
   r.itens = itens;
+  r.diagnostico = diagnostico;
   // liga a aula ao cronograma (pelo endereço ou pelo título) e corrige a matéria
   const aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
   return { ...r, aula };
@@ -506,7 +604,7 @@ async function baixarAulas(tabId, quantas, meta = {}) {
   const resumo = [];
   for (let i = 0; i < quantas; i++) {
     const r = await lerAulaAtual(tabId);
-    const itens = r.itens.filter((x) => x.url || x.bytes);
+    const itens = r.itens.filter((x) => x.url || x.bytes || x.disco);
     const res = await baixarTodos(tabId, itens, { materia: meta.materia || r.materia || r.aula?.materia || '', aula_url: r.aula_url, titulo: r.titulo });
     resumo.push({ titulo: r.titulo, materia: r.materia, ok: res.filter((x) => x.ok).length, falhas: res.filter((x) => !x.ok).length + r.itens.filter((x) => !x.url).length });
     if (i === quantas - 1) break;
@@ -552,8 +650,14 @@ async function baixar(tabId, url) {
   return { blob, tipo: d.tipo, disp: d.disp, final: d.final };
 }
 
-async function enviarArquivo({ blob, tipo, disp, final }, item, meta) {
+async function enviarArquivo({ blob, tipo, disp, final, disco, downloadId }, item, meta) {
   const nome = nomeDoArquivo(disp, final || item.url, item.nome, tipo);
+  if (disco) {
+    // o navegador já baixou: o programa pega da pasta temporária
+    const r = await api('arquivos/disco', { json: { caminho: disco, nome, tipo: item.tipo || tipoPorNome(nome), materia: meta.materia || '', aula_url: meta.aula_url || '', aula_titulo: meta.titulo || '', aula_id: meta.aula_id ? String(meta.aula_id) : '', origem_url: item.url || '' } });
+    if (downloadId) { await chrome.downloads.removeFile(downloadId).catch(() => {}); chrome.downloads.erase({ id: downloadId }).catch(() => {}); }
+    return r;
+  }
   const fd = new FormData();
   fd.append('arquivo', blob, nome);
   fd.append('nome', nome);
@@ -579,7 +683,8 @@ async function baixarTodos(tabId, itens, meta) {
   for (const item of itens) {
     try {
       let arq;
-      if (item.bytes) arq = { blob: await blobDeDataUrl(item.bytes), tipo: item.tipoMime || '', disp: '', final: item.url };
+      if (item.disco) arq = { disco: item.disco, downloadId: item.downloadId, tipo: item.tipoMime || '', disp: '', final: item.url };
+      else if (item.bytes) arq = { blob: await blobDeDataUrl(item.bytes), tipo: item.tipoMime || '', disp: '', final: item.url };
       else {
         try { arq = await baixar(tabId, item.url); }
         catch (e) {
@@ -599,16 +704,31 @@ async function baixarTodos(tabId, itens, meta) {
 }
 
 // ---------- modo "interceptar downloads": clique normal no botão de download do site vai para o pendrive ----------
+// O navegador baixa normalmente (com a sua sessão), mas para Downloads/EstudosPendrive-temp; quando termina,
+// o programa do pendrive pega o arquivo de lá. Funciona até com o botão do visualizador de PDF e com links blob:.
+const downloadsColetados = []; // durante "ler a aula": { pronto: Promise<arquivo>, t }
+chrome.downloads.onDeterminingFilename.addListener((item, sugerir) => {
+  if (downloadNosso(item)) { sugerir(); return; }
+  chrome.storage.session.get('interceptar').then(({ interceptar }) => {
+    if (interceptar && Date.now() < interceptar.expira) sugerir({ filename: `${PASTA_TEMP}/${Date.now()}-${(item.filename || 'material.pdf').split(/[\\/]/).pop()}`, conflictAction: 'uniquify' });
+    else sugerir();
+  }).catch(() => sugerir());
+  return true;
+});
 chrome.downloads.onCreated.addListener(async (item) => {
   const { interceptar } = await chrome.storage.session.get('interceptar');
   if (!interceptar || Date.now() > interceptar.expira) return;
-  if (item.byExtensionId === chrome.runtime.id) return;
-  await chrome.downloads.cancel(item.id).catch(() => {});
-  chrome.downloads.erase({ id: item.id }).catch(() => {});
+  if (downloadNosso(item)) return;
   const url = item.finalUrl || item.url;
+  const pronto = esperarDownload(item.id).catch(async (e) => {
+    // não deu pelo navegador: tenta ler o link direto
+    if (!/^https?:/.test(url)) throw e;
+    return baixar(interceptar.tabId, url);
+  });
+  if (interceptar.coletar) { downloadsColetados.push({ pronto, t: Date.now(), url }); return; } // "ler a aula" junta tudo e mostra na lista
   try {
-    const arq = await baixar(interceptar.tabId, url);
-    const nome = nomeDoArquivo(arq.disp, url, item.filename?.split(/[\\/]/).pop(), arq.tipo);
+    const arq = await pronto;
+    const nome = nomeDoArquivo(arq.disp, url, arq.nomeOriginal || item.filename?.split(/[\\/]/).pop(), arq.tipo);
     const r = await enviarArquivo(arq, { url, nome, tipo: tipoPorNome(nome) }, interceptar);
     if (!interceptar.silencioso) avisar('Salvo no pendrive', `${nome} → ${interceptar.materia || 'matéria da aula'}${r.duplicado ? ' (já existia)' : ''}`);
   } catch (e) {
