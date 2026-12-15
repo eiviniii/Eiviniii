@@ -43,7 +43,7 @@ rotas.edital = async (id, sub) => {
       <div class="ed-faixa">${esc(a?.banca || e.banca || 'Edital')}</div>
       <h2>${esc(a?.concurso || e.concurso || e.nome)}</h2><div class="dica">${esc(a?.orgao || e.orgao || '')}</div>
       <div class="ed-mini">${vagas ? `<span>👥 <b>${vagas}</b> vagas</span>` : ''}${a?.cargos?.[0]?.salario ? `<span>💰 ${esc(a.cargos[0].salario)}</span>` : ''}</div>
-      ${prox ? `<div class="ed-prox"><b>${diasAte(prox.data) || 'HOJE'}</b><span>${diasAte(prox.data) ? 'dias para' : ''} ${iconeEvento(prox.evento)} ${esc(prox.evento)}</span></div>` : `<div class="dica">${e.analisado ? 'Sem datas futuras' : 'Só datas (sem análise IA)'}</div>`}
+      ${prox ? `<div class="ed-prox"><b>${diasAte(prox.data) || 'HOJE'}</b><span>${diasAte(prox.data) ? 'dias para' : ''} ${iconeEvento(prox.evento)} ${esc(prox.evento)}</span></div>` : `<div class="dica">${e.analisado ? 'Sem datas futuras' : '⚡ leitura automática'}</div>`}
     </div>`; }).join('')}</div>` : ''}`;
 };
 
@@ -53,6 +53,7 @@ function marcarTopico(id, chave, el) {
   el.checked ? s.add(chave) : s.delete(chave);
   localStorage.setItem('edital-topicos-' + id, JSON.stringify([...s]));
   desenharProgressoConteudo(id);
+  if (pedirIA) destrincharIA(e.id);
 }
 function desenharProgressoConteudo(id) {
   const s = editalTopicosFeitos(id);
@@ -73,9 +74,13 @@ async function editalDetalhe(id) {
     <button class="btn perigo" onclick="apagarEdital(${e.id})">🗑️</button></span>`;
   if (!a) {
     app.innerHTML = `<p><a href="#/edital">← Editais</a></p><div class="linha" style="justify-content:space-between"><h1>${esc(e.nome)}</h1>${botoes}</div>
-    <div class="aviso">Ainda sem análise completa${e.caracteres ? '' : ' (não consegui ler texto deste PDF; pode ser escaneado)'}. Coloque a chave do Gemini em Configurações e clique em <b>Analisar com IA</b>. Abaixo, as datas que aparecem no texto.</div>` + datasHTML(e.datas);
+    <div class="aviso">${e.caracteres ? 'O texto deste edital é curto demais para ler.' : 'Não consegui ler texto deste PDF (parece escaneado/imagem).'} Clique em <b>Analisar com IA</b> ou envie o PDF original do site da banca.</div>
+    <details class="card"><summary><b>🔎 Datas que aparecem no texto</b></summary>${datasHTML(e.datas)}</details>`;
     return;
   }
+  // leitura automática (sem IA): mostra o painel e, se houver chave, já pede à IA para destrinchar
+  const pedirIA = !e.ia && (sessionStorage.getItem('analisar-edital-' + id) || '') === '1';
+  sessionStorage.removeItem('analisar-edital-' + id);
   const po = a.prova_objetiva || {}, taf = a.taf || {}, pd = a.prova_discursiva || {};
   const eventos = (a.cronograma || []).map((c) => ({ ...c, ok: /^\d{4}-\d{2}-\d{2}$/.test(c.data || '') }));
   const futuros = eventos.filter((c) => c.ok && c.data >= hojeISO()).sort((x, y) => x.data.localeCompare(y.data));
@@ -100,6 +105,7 @@ async function editalDetalhe(id) {
       <h1>${esc(a.concurso || e.nome)}</h1>
       ${a.resumo ? `<p>${esc(a.resumo.split(/(?<=\.)\s/)[0])}</p>` : ''}
       <div class="linha">${botoes}</div>
+      ${e.ia ? '<div class="ed-selo">🤖 Destrinchado pela IA</div>' : `<div class="ed-selo auto" id="seloIA">⚡ Leitura automática (sem IA) — <a href="javascript:void 0" onclick="destrincharIA(${e.id})">destrinchar com IA</a> para detalhes completos</div>`}
     </div>
     ${prova ? `<div class="ed-contagem">${anel(Math.max(4, 100 - Math.min(100, dProva / 1.8)), `<b>${dProva || 'HOJE'}</b><small>${dProva ? (dProva === 1 ? 'dia' : 'dias') : ''}</small>`, 150, '#ffd43b')}
       <div class="ed-cont-rot">${iconeEvento(prova.evento)} ${esc(prova.evento)}<br><small>${new Date(prova.data + 'T12:00').toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })}</small></div></div>` : ''}
@@ -175,6 +181,15 @@ async function editalDetalhe(id) {
   ${a.resumo ? `<details class="card"><summary><b>📄 Resumo completo</b></summary><p>${esc(a.resumo)}</p></details>` : ''}
   <details class="card"><summary><b>🔎 Todas as datas que aparecem no texto</b></summary>${datasHTML(e.datas)}</details>`;
   desenharProgressoConteudo(id);
+}
+
+async function destrincharIA(id) {
+  const selo = $('#seloIA');
+  const cfg = await api('config');
+  if (!cfg.gemini_configurado) { if (selo) selo.innerHTML = '⚡ Leitura automática (sem IA). Para a IA destrinchar tudo, coloque a chave grátis do Gemini em <a href="#/config">Configurações</a>.'; return; }
+  if (selo) selo.innerHTML = '<span class="girando">🤖</span> A IA está destrinchando o edital… (até 2 min). A página se atualiza sozinha.';
+  try { await api(`editais/${id}/analisar`, { method: 'POST' }); if (location.hash === '#/edital/' + id) editalDetalhe(id); }
+  catch (err) { if ($('#seloIA')) $('#seloIA').innerHTML = `⚠️ A IA não conseguiu agora (${esc(err.message)}). Mostrando a leitura automática. <a href="javascript:void 0" onclick="destrincharIA(${id})">Tentar de novo</a>`; }
 }
 
 // ======================= AGENDA (Google Agenda) =======================
@@ -466,7 +481,3 @@ async function nivelNoMenu() {
   try { const s = await api('estatisticas'); $('#nivelMenu').innerHTML = `⭐ Nível ${s.nivel} · 🔥 ${s.sequencia}`; } catch { /* ok */ }
 }
 
-// ---------------- Início (fica no fim: todas as abas já registradas) ----------------
-verificar(); setInterval(verificar, 15000);
-nivelNoMenu(); setInterval(nivelNoMenu, 120000);
-navegar();

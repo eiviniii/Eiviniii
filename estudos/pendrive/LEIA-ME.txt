@@ -145,6 +145,44 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
+10) NOVIDADES DA VERSAO 1.5
+----------------------------------------------------------
+IA (GEMINI) ... O Google desativou modelos antigos (ex.: o erro "model
+                gemini-2.5-flash-lite is no longer available"). Agora o
+                sistema escolhe sozinho um modelo que funciona com a sua
+                chave e troca automaticamente se um deixar de existir.
+                Configuracoes -> Google Gemini: escolha "Automatico" e
+                clique em "Testar IA" para conferir.
+EDITAL ........ Ao enviar o PDF, o sistema ja destrincha o edital SOZINHO
+                (sem IA): banca, orgao, vagas, salario, taxa, cotas,
+                prova (questoes, horas, materias), TAF, etapas,
+                cronograma limpo (so as datas importantes) e conteudo.
+                Com a chave do Gemini, a IA refina tudo em seguida.
+HORAS REAIS ... Extensao -> aba Curso -> ligue "Abrir cada aula" e
+                clique em "Capturar cronograma". Ela abre cada aula,
+                le a DURACAO REAL do video e baixa os PDFs ja ligados a
+                aula. Leva uns 10 s por aula; se parar, da proxima vez
+                continua de onde parou. As aulas que ainda nao foram
+                medidas usam a media das aulas da mesma materia.
+FLASHCARDS .... MODO ANALISE: extensao -> aba Curso -> ligue "Modo
+                analise". Depois e so estudar os flashcards no proprio
+                Prodez: cada card, a alternativa que voce marcou, a
+                resposta e se acertou ficam anotados (aparece um selo
+                roxo no canto da pagina). Os cards entram na sua revisao
+                espacada e a aba Flashcards mostra "Estudados no Prodez"
+                (acerto por assunto e os que voce mais erra).
+CORES E TEMA .. Configuracoes -> Aparencia: temas prontos, suas cores,
+                claro/escuro, fundo (cor, degrade ou SUA IMAGEM),
+                tamanho da letra. Em Cursos, a bolinha colorida define a
+                cor de cada curso e "Usar a cor deste curso" pinta o
+                sistema todo com ela.
+GOOGLE AGENDA . AUTOMATICO: Configuracoes -> Google Agenda. Siga os 5
+                passos (uma vez so). O sistema cria a agenda "Estudos
+                (pendrive)" e mantem nela: datas do edital (com aviso),
+                as aulas de cada dia do cronograma no seu horario de
+                estudo (com a duracao real) e as revisoes. Atualiza
+                sozinho a cada 30 min e quando algo muda.
+
 9) NOVIDADES DA VERSAO 1.4
 ----------------------------------------------------------
 PDFS DAS AULAS  A extensao agora guarda o PROPRIO ARQUIVO que o site

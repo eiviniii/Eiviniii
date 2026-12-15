@@ -31,6 +31,7 @@ type aulaPlano struct {
 	Data     string `json:"data,omitempty"`
 	Minutos  int    `json:"minutos"`
 	Atrasada bool   `json:"atrasada,omitempty"`
+	Real     bool   `json:"real,omitempty"` // duração lida do vídeo da aula
 	feita    bool
 	estudada string
 }
@@ -86,7 +87,7 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 		padrao = *minAula
 	}
 	rows, err := db.Query(`SELECT id, COALESCE(semana,0), COALESCE(dia,''), COALESCE(ordem,0), COALESCE(materia,''), COALESCE(titulo,''),
-		COALESCE(estudada_em,''), COALESCE(concluida,0), COALESCE(duracao_min,0) FROM aulas WHERE curso_id=? ORDER BY semana, ordem`, cursoID)
+		COALESCE(estudada_em,''), COALESCE(concluida,0), COALESCE(duracao_min,0), COALESCE(duracao_real,0) FROM aulas WHERE curso_id=? ORDER BY semana, ordem`, cursoID)
 	if err != nil {
 		return nil, err
 	}
@@ -94,18 +95,17 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 	primeiraEstudada := ""
 	for rows.Next() {
 		a := &aulaPlano{}
-		var conc int
-		rows.Scan(&a.ID, &a.Semana, &a.Dia, &a.Ordem, &a.Materia, &a.Titulo, &a.estudada, &conc, &a.Minutos)
+		var conc, real int
+		rows.Scan(&a.ID, &a.Semana, &a.Dia, &a.Ordem, &a.Materia, &a.Titulo, &a.estudada, &conc, &a.Minutos, &real)
 		a.feita = a.estudada != "" || conc == 1
-		if a.Minutos <= 0 {
-			a.Minutos = padrao
-		}
+		a.Real = real == 1 && a.Minutos > 0
 		if a.estudada != "" && a.Semana > 0 && (primeiraEstudada == "" || a.estudada < primeiraEstudada) {
 			primeiraEstudada = a.estudada
 		}
 		aulas = append(aulas, a)
 	}
 	rows.Close()
+	medidas, estimadas := estimarDuracoes(aulas, padrao, minAula != nil && *minAula > 0)
 
 	// início da Semana 1: o que você configurou; senão, a semana da primeira aula estudada; senão, a semana em que o curso foi capturado
 	estimado := true
@@ -196,7 +196,7 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 	restantes := total - feitas
 	res := map[string]any{
 		"curso_id": cursoID, "nome": nome, "data_inicio": inicio.Format("2006-01-02"), "inicio_estimado": estimado,
-		"min_por_aula": padrao, "total": total, "feitas": feitas, "pct": pct,
+		"min_por_aula": padrao, "aulas_medidas": medidas, "aulas_estimadas": estimadas, "total": total, "feitas": feitas, "pct": pct,
 		"restantes": restantes, "min_restantes": minRest,
 		"semana_atual": semanaAtual, "semana": semana, "semana_min_com_atraso": semanaComAtraso,
 		"hoje_qtd": qtdHoje, "hoje_min": minHoje, "atrasadas_qtd": qtdAtrasadas, "atrasadas_min": minAtrasadas,
@@ -220,12 +220,15 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 		res["fim_no_ritmo"] = time.Now().AddDate(0, 0, dias).Format("2006-01-02")
 	}
 	datas := map[string]string{}
+	minutos := map[string]int{}
 	for _, a := range aulas {
 		if a.Data != "" {
 			datas[strconv.FormatInt(a.ID, 10)] = a.Data
 		}
+		minutos[strconv.FormatInt(a.ID, 10)] = a.Minutos
 	}
 	res["datas"] = datas
+	res["minutos"] = minutos
 	return res, nil
 }
 
@@ -256,6 +259,7 @@ func getPlanos(w http.ResponseWriter, r *http.Request) {
 	for _, id := range ids {
 		if p, err := calcularPlano(id); err == nil {
 			delete(p, "datas")
+			delete(p, "minutos")
 			out = append(out, p)
 		}
 	}
@@ -285,4 +289,41 @@ func postPlano(w http.ResponseWriter, r *http.Request) {
 		db.Exec(`UPDATE cursos SET min_por_aula=? WHERE id=?`, b.MinPorAula, id)
 	}
 	responder(w, map[string]any{"ok": true})
+}
+
+// estimarDuracoes: a aula sem duração usa a média das aulas medidas (vídeo aberto) da mesma matéria;
+// sem nenhuma da matéria, a média do curso; sem nada medido, o padrão (ou o que você configurou).
+func estimarDuracoes(aulas []*aulaPlano, padrao int, padraoDoUsuario bool) (medidas, estimadas int) {
+	soma, qtd := map[string]int{}, map[string]int{}
+	somaCurso, qtdCurso := 0, 0
+	for _, a := range aulas {
+		if a.Minutos > 0 {
+			if a.Real {
+				medidas++
+			}
+			m := strings.ToLower(strings.TrimSpace(a.Materia))
+			soma[m] += a.Minutos
+			qtd[m]++
+			somaCurso += a.Minutos
+			qtdCurso++
+		}
+	}
+	for _, a := range aulas {
+		if a.Minutos > 0 {
+			continue
+		}
+		estimadas++
+		m := strings.ToLower(strings.TrimSpace(a.Materia))
+		switch {
+		case padraoDoUsuario:
+			a.Minutos = padrao
+		case qtd[m] > 0:
+			a.Minutos = int(math.Round(float64(soma[m]) / float64(qtd[m])))
+		case qtdCurso > 0:
+			a.Minutos = int(math.Round(float64(somaCurso) / float64(qtdCurso)))
+		default:
+			a.Minutos = padrao
+		}
+	}
+	return
 }

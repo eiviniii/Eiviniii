@@ -105,7 +105,7 @@ ${d.materias.slice(0, 6).map((m) => `  • ${esc(m.nome)}: ${m.percentual ?? '�
 
 // captura em andamento (a janelinha fecha quando você clica na página, mas a captura continua)
 async function mostrarCapturaEmAndamento(st) {
-  mostrar(`⏳ Capturando o cronograma: módulo ${Math.min(st.feitos + 1, st.total || 1)} de ${st.total || '?'}${st.modulo ? ` (${esc(st.modulo)})` : ''}.
+  mostrar(`⏳ Capturando o cronograma: módulo ${Math.min(st.feitos + 1, st.total || 1)} de ${st.total || '?'}${st.modulo ? ` (${esc(st.modulo)})` : ''}.${st.aulasVisitadas ? `\n⏱ ${st.aulasVisitadas} aulas já abertas (duração + PDFs).` : ''}
 Não mexa nesta aba. Pode fechar esta janelinha: avisamos quando terminar.
 <button id="bParar">⏹ Parar captura</button>`);
   $('#bCrono').disabled = true;
@@ -117,8 +117,10 @@ $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
   const st = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
   if (st?.emAndamento) return mostrarCapturaEmAndamento(st);
   mostrar('Lendo o cronograma… (pode levar alguns segundos por semana). Não mexa nesta aba; se a janelinha fechar, a captura continua e avisamos no fim.');
-  const r = await enviar({ tipo: 'cronograma', todas: $('#todas').checked, nomeCurso: $('#nomeCurso').value.trim() });
+  chrome.storage.local.set({ visitarAulas: $('#visitar').checked, visitarPdf: $('#visitarPdf').checked });
+  const r = await enviar({ tipo: 'cronograma', todas: $('#todas').checked, nomeCurso: $('#nomeCurso').value.trim(), visitar: $('#visitar').checked, baixar: $('#visitarPdf').checked });
   if (r.emAndamento) return mostrarCapturaEmAndamento(r);
+  if (r.visita) r.relatorio = [`⏱ ${r.visita.visitadas} aulas abertas · ${r.visita.pdfs} PDFs · ${Math.round(r.visita.minutos / 6) / 10} h de vídeo${r.visita.falhas ? ` · ${r.visita.falhas} não abriram` : ''}`];
   if (r.jaSalvo) return mostrar(`<b class="ok">✔ ${r.total} aulas salvas em "${esc(r.curso.nome)}"</b>\n${r.relatorio.map(esc).join('\n')}`);
   if (!r.aulas.length) return mostrar('Não encontrei aulas nesta página. Abra o cronograma do curso. Se ele estiver aberto, use Ensinar → "Uma aula do cronograma".', 'erro');
   const porSemana = {};
@@ -251,3 +253,24 @@ $('#bFC').onclick = () => ocupado($('#bFC'), async () => {
 });
 
 iniciar();
+
+// ---------- opções da visita às aulas e modo análise dos flashcards ----------
+chrome.storage.local.get(['visitarAulas', 'visitarPdf', 'fcAnalise']).then((o) => {
+  $('#visitar').checked = !!o.visitarAulas;
+  $('#visitarPdf').checked = o.visitarPdf !== false;
+  $('#linhaBaixarPdf').style.opacity = $('#visitar').checked ? 1 : 0.5;
+  $('#fcAnalise').checked = !!o.fcAnalise;
+  infoAnalise();
+});
+$('#visitar').onchange = () => { $('#linhaBaixarPdf').style.opacity = $('#visitar').checked ? 1 : 0.5; chrome.storage.local.set({ visitarAulas: $('#visitar').checked }); };
+$('#visitarPdf').onchange = () => chrome.storage.local.set({ visitarPdf: $('#visitarPdf').checked });
+$('#fcAnalise').onchange = async () => {
+  const ligar = $('#fcAnalise').checked;
+  await enviar({ tipo: 'analiseFlashcards', ligar });
+  infoAnalise();
+};
+async function infoAnalise() {
+  const st = await enviar({ tipo: 'statusAnalise' }).catch(() => null);
+  const el = $('#fcAnalise').checked ? (st ? `Ligado. Hoje: <b>${st.hoje || 0}</b> cards anotados${st.pct != null ? ` · ${st.pct}% de acerto` : ''}. Estude normalmente no site.` : 'Ligado.') : 'Selecione o assunto nos flashcards do Prodez e ligue aqui.';
+  $('#fcAnaliseInfo').innerHTML = el;
+}

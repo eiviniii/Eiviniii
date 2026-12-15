@@ -408,6 +408,21 @@
     return true;
   }
 
+  // abre a aula de número i da semana (confere o título: a lista pode ter mudado de ordem)
+  async function clicarAula(i, titulo) {
+    const ap = await aprendidos();
+    const cards = cardsDeAula(ap);
+    const norm = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    let card = cards[i];
+    if (titulo && (!card || norm(partesDaAula(card).titulo) !== norm(titulo))) card = cards.find((c) => norm(partesDaAula(c).titulo) === norm(titulo)) || card;
+    if (!card) return false;
+    card.scrollIntoView({ block: 'center' });
+    // nunca clica em botões dentro do card (podem ser "marcar como concluída")
+    const alvo = card.closest('a[href]') || card.querySelector('a[href]') || card;
+    alvo.click();
+    return true;
+  }
+
   // abas/sanfonas "Semana N" na mesma página
   async function lerTodasSemanas() {
     const vistos = new Set();
@@ -734,5 +749,117 @@
     return false;
   }
 
-  window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui, lerFlashcard, proximoFlashcard };
+  // ---------- MODO ANÁLISE: você estuda os flashcards no site e a extensão vai anotando ----------
+  // Não clica em nada: só observa o card aberto, a alternativa que você escolheu, a resposta e se acertou.
+  const RE_ACERTEI = /^(acertei|lembrei|sabia|f[aá]cil|bom|certo|eu sabia|consegui)\b/i;
+  const RE_ERREI = /^(errei|n[aã]o (lembrei|sabia)|esqueci|dif[ií]cil|de novo|novamente|errado|revisar)\b/i;
+  const obs = { ligado: false, atual: null, enviados: 0, selo: null, timer: null, mo: null };
+  function fotoCard() {
+    const mf = modalFlashcard();
+    if (!mf) return null;
+    const { m } = mf;
+    const ls = linhas(m).map((l) => l.trim()).filter(Boolean);
+    const cont = ls.find((l) => RE_CONT.test(l)) || '';
+    const ops = opcoesFlashcard(m);
+    const btn = textoBotoes(m);
+    const assunto = ls.find((l) => l.length > 4 && l.length < 160 && l === l.toUpperCase() && /[A-ZÁ-Ú]{3}/.test(l) && !btn.has(l)) || '';
+    const opTxt = new Set(ops.flatMap((o) => linhas(o.el).map((l) => l.trim())));
+    const pergunta = ls.filter((l) => l !== assunto && l !== cont && !btn.has(l) && !opTxt.has(l) && !/^[×✕x]$/i.test(l) && !RE_VER.test(l)).join('\n');
+    return { m, ver: mf.ver, ls, cont, assunto, pergunta, ops };
+  }
+  function cardNovo(f) {
+    const cap = (t) => t.toLowerCase().replace(/(^|\s)(\p{L})/gu, (a, b, c) => b + c.toUpperCase()).replace(/\b(De|Da|Do|Das|Dos|E|Em|A|O)\b/g, (x) => x.toLowerCase());
+    return {
+      chave: f.cont + '|' + f.pergunta.slice(0, 200), pergunta: f.pergunta, assunto: f.assunto,
+      materia: f.assunto ? cap(f.assunto.split(/\s+[-–—|:]\s+/)[0]).slice(0, 80) : '',
+      topico: f.assunto.includes(' - ') ? f.assunto.split(/\s+[-–—]\s+/).slice(1).join(' - ') : '',
+      opcoes: f.ops.map((o) => o.texto), antes: new Set(f.ls), t0: Date.now(),
+      escolhida: '', certas: [], resposta: '', revelado: false, acertou: null, enviado: false,
+    };
+  }
+  function seloAnalise(txtSelo) {
+    if (!obs.selo) {
+      obs.selo = document.createElement('div');
+      obs.selo.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:2147483647;background:linear-gradient(135deg,#4c6ef5,#7048e8);color:#fff;font:600 12px system-ui;padding:8px 12px;border-radius:999px;box-shadow:0 6px 20px rgba(0,0,0,.25);pointer-events:none;transition:transform .2s';
+      document.documentElement.appendChild(obs.selo);
+    }
+    obs.selo.textContent = txtSelo;
+    obs.selo.style.transform = 'scale(1.08)';
+    setTimeout(() => { if (obs.selo) obs.selo.style.transform = ''; }, 250);
+  }
+  function lerResposta() {
+    const a = obs.atual;
+    const f = fotoCard();
+    if (!a || !f) return;
+    const certas = f.ops.filter((o) => pareceCorreta(o.el)).map((o) => o.texto);
+    if (certas.length) a.certas = certas;
+    const novas = f.ls.filter((l) => !a.antes.has(l) && !RE_VER.test(l) && !RE_CONT.test(l) && !RE_ACERTEI.test(l) && !RE_ERREI.test(l));
+    if (novas.length) { a.resposta = novas.join('\n'); a.revelado = true; }
+    if (a.escolhida && a.certas.length) a.acertou = a.certas.some((c) => c === a.escolhida || c.includes(a.escolhida) || a.escolhida.includes(c));
+  }
+  function enviarAtual(motivo) {
+    const a = obs.atual;
+    if (!a || a.enviado || !a.pergunta) return;
+    if (!a.revelado && !a.escolhida && a.acertou == null) return; // só passou pelo card sem responder
+    a.enviado = true;
+    const dados = { materia: a.materia, assunto: a.assunto, topico: a.topico, pergunta: a.pergunta, opcoes: a.opcoes, escolhida: a.escolhida, certas: a.certas, resposta: a.resposta, acertou: a.acertou, segundos: Math.round((Date.now() - a.t0) / 1000), motivo };
+    chrome.runtime.sendMessage({ tipo: 'fcObservado', dados }, () => void chrome.runtime.lastError);
+    obs.enviados++;
+    seloAnalise(`🔬 Análise ligada · ${obs.enviados} card${obs.enviados > 1 ? 's' : ''} ${a.acertou === true ? '✔' : a.acertou === false ? '✘' : '👁'}`);
+  }
+  function verificarCard() {
+    const f = fotoCard();
+    if (!f) { enviarAtual('fechou'); return; } // fechou a janela de flashcards: guarda o último
+    if (!f.pergunta) return;
+    const chave = f.cont + '|' + f.pergunta.slice(0, 200);
+    if (obs.atual && obs.atual.chave === chave) return;
+    // depois de "ver resposta" o texto muda mas o card é o mesmo: a pergunta antiga continua no começo
+    if (obs.atual && f.pergunta.startsWith(obs.atual.pergunta) && f.cont === obs.atual.chave.split('|')[0]) {
+      if (!obs.atual.enviado) lerResposta();
+      return;
+    }
+    // mudou de card: guarda o anterior (se você respondeu) e começa o novo
+    enviarAtual('troca');
+    obs.atual = cardNovo(f);
+  }
+  function aoClicar(e) {
+    if (!obs.ligado || !e.isTrusted) return; // cliques da importação automática não contam
+    const f = fotoCard();
+    if (!f || !f.m.contains(e.target)) return;
+    if (!obs.atual) obs.atual = cardNovo(f);
+    const a = obs.atual;
+    const op = f.ops.find((o) => o.el.contains(e.target) || o.input === e.target);
+    const b = e.target.closest('button,[role=button],a');
+    const rot = b ? txt(b).trim() : '';
+    if (op) { a.escolhida = op.texto; setTimeout(lerResposta, 700); setTimeout(lerResposta, 1500); }
+    else if (rot && RE_VER.test(rot)) { setTimeout(lerResposta, 700); setTimeout(lerResposta, 1500); }
+    else if (rot && (RE_ACERTEI.test(rot) || RE_ERREI.test(rot))) {
+      lerResposta();
+      if (a.acertou == null || !a.escolhida) a.acertou = RE_ACERTEI.test(rot);
+      a.revelado = true;
+      enviarAtual('autoavaliacao');
+    } else if (b && /pr[oó]xim|next|avan[cç]|seguinte|^[→›>»]$/i.test(rot + ' ' + (b.getAttribute('aria-label') || ''))) {
+      lerResposta(); enviarAtual('proximo');
+    }
+  }
+  function observarFlashcards(ligar = true) {
+    if (ligar && !obs.ligado) {
+      obs.ligado = true;
+      document.addEventListener('click', aoClicar, true);
+      let agendado = false;
+      obs.mo = new MutationObserver(() => { if (agendado) return; agendado = true; setTimeout(() => { agendado = false; try { verificarCard(); } catch {} }, 400); });
+      obs.mo.observe(document.body, { childList: true, subtree: true, characterData: true });
+      verificarCard();
+      seloAnalise('🔬 Análise ligada · estude normalmente');
+    } else if (!ligar && obs.ligado) {
+      lerResposta(); enviarAtual('desligou');
+      obs.ligado = false;
+      document.removeEventListener('click', aoClicar, true);
+      obs.mo?.disconnect();
+      obs.selo?.remove(); obs.selo = null;
+    }
+    return { ligado: obs.ligado, enviados: obs.enviados };
+  }
+
+  window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, clicarAula, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui, lerFlashcard, proximoFlashcard, observarFlashcards };
 })();

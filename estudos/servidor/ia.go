@@ -7,11 +7,15 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const modeloPadrao = "gemini-2.5-flash"
+const modeloPadrao = "gemini-flash-latest"
 
 const instrucaoTutor = `Você é um professor particular para concursos públicos brasileiros.
 Explique de forma simples, direta e didática, em português do Brasil, com exemplos do dia a dia,
@@ -75,13 +79,13 @@ func postIA(w http.ResponseWriter, r *http.Request) {
 		if h.Papel == "ia" {
 			papel = "model"
 		}
-		conts = append(conts, conteudoIA{papel, []parteIA{{h.Texto}}})
+		conts = append(conts, conteudoIA{papel, []parteIA{{Text: h.Texto}}})
 	}
 	pergunta := b.Pergunta
 	if ctx.Len() > 0 {
 		pergunta = "MATERIAL DO ALUNO:\n" + ctx.String() + "\n---\nPERGUNTA: " + b.Pergunta
 	}
-	conts = append(conts, conteudoIA{"user", []parteIA{{pergunta}}})
+	conts = append(conts, conteudoIA{"user", []parteIA{{Text: pergunta}}})
 	resposta, err := chamarGemini(instrucaoTutor, conts, false, 120*time.Second)
 	if err != nil {
 		falha(w, err, 502)
@@ -98,38 +102,186 @@ func cortar(s string, n int) string {
 }
 
 type parteIA struct {
-	Text string `json:"text"`
+	Text    string `json:"text"`
+	Thought bool   `json:"thought,omitempty"` // modelos novos podem mandar o "raciocínio" separado
 }
 type conteudoIA struct {
 	Role  string    `json:"role"`
 	Parts []parteIA `json:"parts"`
 }
 
+// endereço da API (variável para os testes)
+var geminiBase = "https://generativelanguage.googleapis.com/v1beta"
+
+// modelos conhecidos, do mais desejado ao menos; os "-latest" são apelidos que o Google mantém
+// apontando para o modelo atual, então continuam funcionando quando um modelo é aposentado.
+var modelosReserva = []string{"gemini-flash-latest", "gemini-3.5-flash", "gemini-3-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-2.5-flash"}
+
+var cacheModelos struct {
+	sync.Mutex
+	lista []string
+	em    time.Time
+}
+
+// modelosDisponiveis pergunta ao Google quais modelos esta chave pode usar (guarda por 6 horas).
+func modelosDisponiveis(chave string) []string {
+	cacheModelos.Lock()
+	defer cacheModelos.Unlock()
+	if cacheModelos.lista != nil && time.Since(cacheModelos.em) < 6*time.Hour {
+		return cacheModelos.lista
+	}
+	req, _ := http.NewRequest("GET", geminiBase+"/models?pageSize=1000", nil)
+	req.Header.Set("x-goog-api-key", chave)
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Models []struct {
+			Name    string   `json:"name"`
+			Metodos []string `json:"supportedGenerationMethods"`
+		} `json:"models"`
+	}
+	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&out) != nil {
+		return nil
+	}
+	var l []string
+	for _, m := range out.Models {
+		for _, x := range m.Metodos {
+			if x == "generateContent" {
+				l = append(l, strings.TrimPrefix(m.Name, "models/"))
+				break
+			}
+		}
+	}
+	cacheModelos.lista, cacheModelos.em = l, time.Now()
+	return l
+}
+
+var reVersaoModelo = regexp.MustCompile(`^gemini-(\d+(?:\.\d+)?)-(flash|pro)(-lite)?(-.*)?$`)
+
+// ordemModelos: o escolhido em Configurações primeiro (se ainda existir), depois os "flash" mais novos
+// e estáveis, depois os "lite"; modelos de imagem/áudio/embedding ficam de fora.
+func ordemModelos(preferido string, disponiveis []string) []string {
+	tem := map[string]bool{}
+	for _, m := range disponiveis {
+		tem[m] = true
+	}
+	var out []string
+	vistos := map[string]bool{}
+	add := func(m string) {
+		if m != "" && !vistos[m] && (len(disponiveis) == 0 || tem[m]) {
+			vistos[m] = true
+			out = append(out, m)
+		}
+	}
+	add(preferido)
+	type cand struct {
+		nome           string
+		versao         float64
+		lite, instavel bool
+	}
+	var cs []cand
+	for _, m := range disponiveis {
+		if strings.Contains(m, "latest") && strings.Contains(m, "flash") {
+			cs = append(cs, cand{m, 99, strings.Contains(m, "lite"), false})
+			continue
+		}
+		g := reVersaoModelo.FindStringSubmatch(m)
+		if g == nil || g[2] != "flash" || regexp.MustCompile(`image|tts|audio|live|embed|vision|thinking`).MatchString(g[4]) {
+			continue
+		}
+		v, _ := strconv.ParseFloat(g[1], 64)
+		cs = append(cs, cand{m, v, g[3] != "", g[4] != ""})
+	}
+	sort.SliceStable(cs, func(i, j int) bool {
+		a, b := cs[i], cs[j]
+		if a.lite != b.lite {
+			return !a.lite
+		}
+		if a.instavel != b.instavel {
+			return !a.instavel
+		}
+		return a.versao > b.versao
+	})
+	for _, c := range cs {
+		add(c.nome)
+	}
+	if len(disponiveis) == 0 {
+		for _, m := range modelosReserva {
+			add(m)
+		}
+	}
+	return out
+}
+
+// erro que se resolve trocando de modelo (aposentado, inexistente, sem cota ou sobrecarregado)
+func trocarModelo(cod int, msg string) bool {
+	if cod == 404 || cod == 429 || cod == 503 || cod == 500 {
+		return true
+	}
+	m := strings.ToLower(msg)
+	for _, x := range []string{"no longer available", "not found", "not supported", "deprecated", "not available", "unavailable", "quota", "overloaded"} {
+		if strings.Contains(m, x) {
+			return true
+		}
+	}
+	return false
+}
+
 // chamarGemini envia a conversa ao Gemini; comoJSON pede a resposta em JSON puro.
+// Se o modelo escolhido tiver sido aposentado (ex.: "is no longer available"), tenta o próximo
+// e passa a usar sozinho o que funcionou.
 func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time.Duration) (string, error) {
 	chave := getConfig("gemini_chave")
 	if chave == "" {
 		return "", fmt.Errorf("configure sua chave gratuita do Gemini em Configurações")
 	}
-	modelo := getConfig("gemini_modelo")
-	if modelo == "" {
-		modelo = modeloPadrao
+	preferido := getConfig("gemini_modelo")
+	if preferido == "" || preferido == "auto" {
+		preferido = modeloPadrao
 	}
+	modelos := ordemModelos(preferido, modelosDisponiveis(chave))
+	if len(modelos) == 0 {
+		modelos = ordemModelos(preferido, nil)
+	}
+	var ultimo error
+	for i, modelo := range modelos {
+		if i >= 6 {
+			break
+		}
+		texto, cod, err := chamarModelo(chave, modelo, sistema, conts, comoJSON, limite)
+		if err == nil {
+			if modelo != getConfig("gemini_modelo") && getConfig("gemini_modelo") != "auto" {
+				setConfig("gemini_modelo", modelo) // corrige a configuração para o modelo que funciona
+			}
+			return texto, nil
+		}
+		ultimo = err
+		if cod == -1 || !trocarModelo(cod, err.Error()) {
+			return "", err
+		}
+	}
+	return "", ultimo
+}
+
+func chamarModelo(chave, modelo, sistema string, conts []conteudoIA, comoJSON bool, limite time.Duration) (string, int, error) {
 	corpoMap := map[string]any{
-		"systemInstruction": map[string]any{"parts": []parteIA{{sistema}}},
+		"systemInstruction": map[string]any{"parts": []parteIA{{Text: sistema}}},
 		"contents":          conts,
 	}
 	if comoJSON {
 		corpoMap["generationConfig"] = map[string]any{"responseMimeType": "application/json", "temperature": 0.1}
 	}
 	corpo, _ := json.Marshal(corpoMap)
-	endpoint := "https://generativelanguage.googleapis.com/v1beta/models/" + url.PathEscape(modelo) + ":generateContent"
+	endpoint := geminiBase + "/models/" + url.PathEscape(modelo) + ":generateContent"
 	req, _ := http.NewRequest("POST", endpoint, bytes.NewReader(corpo))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", chave)
 	resp, err := (&http.Client{Timeout: limite}).Do(req)
 	if err != nil {
-		return "", fmt.Errorf("sem conexão com o Gemini (a IA precisa de internet): %v", err)
+		return "", -1, fmt.Errorf("sem conexão com o Gemini (a IA precisa de internet): %v", err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
@@ -145,16 +297,19 @@ func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time
 	}
 	json.Unmarshal(raw, &out)
 	if out.Error != nil {
-		return "", fmt.Errorf("Gemini: %s", out.Error.Message)
+		return "", resp.StatusCode, fmt.Errorf("Gemini (%s): %s", modelo, out.Error.Message)
 	}
 	var texto strings.Builder
 	for _, c := range out.Candidates {
 		for _, p := range c.Content.Parts {
+			if p.Thought {
+				continue
+			}
 			texto.WriteString(p.Text)
 		}
 	}
 	if texto.Len() == 0 {
-		return "", fmt.Errorf("o Gemini não retornou resposta (HTTP %d)", resp.StatusCode)
+		return "", resp.StatusCode, fmt.Errorf("o Gemini não retornou resposta (HTTP %d)", resp.StatusCode)
 	}
-	return texto.String(), nil
+	return texto.String(), 200, nil
 }

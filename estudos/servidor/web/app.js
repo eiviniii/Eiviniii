@@ -191,9 +191,9 @@ async function cursoDetalhe(id) {
   <div class="card">${planoResumoHTML(pl, true)}
     <details style="margin-top:10px"><summary class="dica">⚙️ Ajustar o plano (início da Semana 1 e duração das aulas)</summary>
       <p class="dica">${pl.inicio_estimado ? '⚠️ A data de início foi <b>estimada</b>. Informe quando começou a Semana 1 para o sistema saber o que é de hoje e o que acumulou.' : 'A Semana 1 começou na segunda-feira ' + fmtData(pl.data_inicio) + '.'}
-      Aulas sem duração na plataforma contam ${pl.min_por_aula} min.</p>
+      Aulas sem duração usam a <b>média das aulas já medidas</b> da mesma matéria (ou ${pl.min_por_aula} min, se nenhuma foi medida). Se você preencher os minutos abaixo, esse valor passa a valer para todas as aulas sem duração.</p>
       <div class="linha"><label>Início da Semana 1 <input type="date" id="plInicio" value="${pl.data_inicio}"></label>
-      <label>Minutos por aula <input type="text" inputmode="numeric" id="plMin" value="${pl.min_por_aula}" style="max-width:90px"></label>
+      <label>Minutos por aula <input type="text" inputmode="numeric" id="plMin" value="${pl.min_por_aula}" data-orig="${pl.min_por_aula}" style="max-width:90px"></label>
       <button class="btn pri" onclick="salvarPlano(${curso.id})">Salvar</button></div></details></div>
   <p class="dica">${feitas} de ${aulas.length} aulas estudadas. Clique numa aula para ver materiais, vídeo e anotações. <span class="tag t-dif">acumulada</span> = do dia que já passou e ainda não vista.</p>
   ${Object.keys(semanas).sort((a, b) => a - b).map((s) => {
@@ -214,7 +214,8 @@ async function cursoDetalhe(id) {
 }
 
 async function salvarPlano(id) {
-  await api(`cursos/${id}/plano`, { json: { data_inicio: $('#plInicio').value, min_por_aula: +$('#plMin').value } });
+  const mudouMin = $('#plMin').value !== $('#plMin').dataset.orig;
+  await api(`cursos/${id}/plano`, { json: { data_inicio: $('#plInicio').value, min_por_aula: mudouMin ? +$('#plMin').value : 0 } });
   cursoDetalhe(id);
 }
 
@@ -656,10 +657,7 @@ async function enviarEdital() {
     const { textoDoPDF } = await import('/leitor-pdf.mjs');
     const texto = await textoDoPDF(pdfjsLib, new Uint8Array(await f.arrayBuffer()));
     await api(`texto/edital/${r.id}`, { json: { texto } });
-    if (r.ia) {
-      msg('Analisando com IA… (pode levar até 2 minutos em editais grandes)');
-      await api(`editais/${r.id}/analisar`, { method: 'POST' }).catch((e) => alert('Análise com IA falhou: ' + e.message + '\nMostrando só as datas encontradas.'));
-    }
+    sessionStorage.setItem('analisar-edital-' + r.id, '1'); // a página do edital pede a análise da IA e mostra o painel enquanto isso
     location.hash = '#/edital/' + r.id;
   } catch (e) { msg('⚠️ ' + e.message); $('#bEdital').disabled = false; }
 }

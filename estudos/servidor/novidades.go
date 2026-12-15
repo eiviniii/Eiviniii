@@ -29,6 +29,8 @@ func registrarNovidades(m *http.ServeMux) {
 	m.HandleFunc("GET /api/simulado", getSimulado)
 	m.HandleFunc("POST /api/simulados", postSimulado)
 	m.HandleFunc("GET /api/simulados", getSimulados)
+	m.HandleFunc("GET /api/ia/modelos", getModelosIA)
+	m.HandleFunc("POST /api/ia/testar", postTestarIA)
 }
 
 const esquemaNovidades = `
@@ -213,6 +215,7 @@ type eventoAgenda struct {
 	Descricao string `json:"descricao"`
 	Grupo     string `json:"grupo"` // edital, plano, revisao
 	Google    string `json:"google"`
+	Minutos   int    `json:"minutos,omitempty"` // aulas do dia: soma da duração (real, quando lida)
 }
 
 // linkGoogle: abre o Google Agenda já com o evento preenchido (dia inteiro); a pessoa só clica em Salvar.
@@ -239,14 +242,14 @@ func eventosAgenda(q url.Values) []eventoAgenda {
 		if _, err := time.Parse("2006-01-02", data); err != nil {
 			return
 		}
-		evs = append(evs, eventoAgenda{chave, titulo, data, desc, grupo, linkGoogle(titulo, data, desc)})
+		evs = append(evs, eventoAgenda{Chave: chave, Titulo: titulo, Data: data, Descricao: desc, Grupo: grupo, Google: linkGoogle(titulo, data, desc)})
 	}
 	ed := q.Get("edital")
 	if ed != "" && ed != "0" {
-		sqlq := `SELECT e.id, COALESCE(json_extract(e.analise,'$.concurso'), e.nome), j.key,
+		sqlq := `SELECT e.id, COALESCE(json_extract(COALESCE(e.analise,e.analise_local),'$.concurso'), e.nome), j.key,
 			COALESCE(json_extract(j.value,'$.evento'),''), COALESCE(json_extract(j.value,'$.data'),''),
 			COALESCE(json_extract(j.value,'$.data_texto'),''), COALESCE(json_extract(j.value,'$.observacao'),'')
-			FROM editais e, json_each(json_extract(e.analise,'$.cronograma')) j WHERE e.analise IS NOT NULL AND json_valid(e.analise)`
+			FROM editais e, json_each(json_extract(COALESCE(e.analise,e.analise_local),'$.cronograma')) j WHERE json_valid(COALESCE(e.analise,e.analise_local))`
 		var args []any
 		if ed != "todos" {
 			sqlq += ` AND e.id=?`
@@ -273,19 +276,43 @@ func eventosAgenda(q url.Values) []eventoAgenda {
 				continue
 			}
 			datas, _ := p["datas"].(map[string]string)
-			aulas, _ := linhas(db.Query(`SELECT id, materia, titulo FROM aulas WHERE curso_id=? AND estudada_em IS NULL AND COALESCE(concluida,0)=0`, cid))
+			minutos, _ := p["minutos"].(map[string]int)
+			aulas, _ := linhas(db.Query(`SELECT id, materia, titulo FROM aulas WHERE curso_id=? AND estudada_em IS NULL AND COALESCE(concluida,0)=0 ORDER BY semana, ordem`, cid))
 			// agrupa por dia: um evento por dia com as aulas daquele dia
 			porDia := map[string][]string{}
+			minDia := map[string]int{}
 			for _, a := range aulas {
-				d := datas[fmt.Sprint(a["id"])]
+				id := fmt.Sprint(a["id"])
+				d := datas[id]
 				if d == "" || d < hoje() {
 					continue
 				}
-				porDia[d] = append(porDia[d], fmt.Sprintf("• %v — %v", a["materia"], a["titulo"]))
+				porDia[d] = append(porDia[d], fmt.Sprintf("• %v — %v (%s)", a["materia"], a["titulo"], fmtMin(minutos[id])))
+				minDia[d] += minutos[id]
 			}
 			for d, l := range porDia {
-				add(fmt.Sprintf("plano-%d-%s", cid, d), fmt.Sprintf("📚 %d aula(s) — %v", len(l), c["nome"]), d, strings.Join(l, "\n"), "plano")
+				add(fmt.Sprintf("plano-%d-%s", cid, d), fmt.Sprintf("📚 %d aula(s) · %s — %v", len(l), fmtMin(minDia[d]), c["nome"]), d, strings.Join(l, "\n"), "plano")
+				evs[len(evs)-1].Minutos = minDia[d]
 			}
+		}
+	}
+	if q.Get("revisoes") == "1" {
+		// revisões de 1, 7 e 30 dias que ainda vão vencer (próximos 60 dias): um evento por dia
+		rev, _ := linhas(db.Query(`SELECT date(a.estudada_em, '+' || e.etapa || ' day') AS data, e.etapa, a.materia, a.titulo
+			FROM aulas a, (SELECT 1 AS etapa UNION ALL SELECT 7 UNION ALL SELECT 30) e
+			WHERE a.estudada_em IS NOT NULL
+			  AND date(a.estudada_em, '+' || e.etapa || ' day') >= date('now','localtime')
+			  AND date(a.estudada_em, '+' || e.etapa || ' day') <= date('now','localtime','+60 day')
+			  AND NOT EXISTS (SELECT 1 FROM revisoes r WHERE r.aula_id=a.id AND r.etapa>=e.etapa)
+			ORDER BY 1`))
+		porDia := map[string][]string{}
+		for _, r := range rev {
+			d, _ := r["data"].(string)
+			porDia[d] = append(porDia[d], fmt.Sprintf("• %v — %v (revisão de %v dia(s))", r["materia"], r["titulo"], r["etapa"]))
+		}
+		for d, l := range porDia {
+			add("revisao-"+d, fmt.Sprintf("🔁 %d revisão(ões)", len(l)), d, strings.Join(l, "\n"), "revisao")
+			evs[len(evs)-1].Minutos = min(120, 10*len(l))
 		}
 	}
 	sort.Slice(evs, func(i, j int) bool { return evs[i].Data < evs[j].Data })
@@ -576,7 +603,7 @@ func getSimulado(w http.ResponseWriter, r *http.Request) {
 	pesos := map[string]float64{}
 	if ed := q.Get("edital"); ed != "" {
 		rows, err := db.Query(`SELECT COALESCE(json_extract(j.value,'$.nome'),''), COALESCE(json_extract(j.value,'$.questoes'),'')
-			FROM editais e, json_each(json_extract(e.analise,'$.prova_objetiva.disciplinas')) j WHERE e.id=? AND json_valid(e.analise)`, ed)
+			FROM editais e, json_each(json_extract(COALESCE(e.analise,e.analise_local),'$.prova_objetiva.disciplinas')) j WHERE e.id=? AND json_valid(COALESCE(e.analise,e.analise_local))`, ed)
 		if err == nil {
 			for rows.Next() {
 				var nome, qs string
@@ -716,4 +743,39 @@ func getSimulados(w http.ResponseWriter, r *http.Request) {
 func jsonTexto(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+// ==================== IA: modelos e teste da chave ====================
+
+func getModelosIA(w http.ResponseWriter, r *http.Request) {
+	chave := getConfig("gemini_chave")
+	if chave == "" {
+		responder(w, map[string]any{"modelos": ordemModelos("", nil), "online": false})
+		return
+	}
+	d := modelosDisponiveis(chave)
+	responder(w, map[string]any{"modelos": ordemModelos("", d), "online": d != nil, "atual": getConfig("gemini_modelo")})
+}
+
+func postTestarIA(w http.ResponseWriter, r *http.Request) {
+	ini := time.Now()
+	resp, err := chamarGemini("Responda só com a palavra OK.", []conteudoIA{{"user", []parteIA{{Text: "teste"}}}}, false, 40*time.Second)
+	if err != nil {
+		falha(w, err, 502)
+		return
+	}
+	responder(w, map[string]any{"ok": true, "modelo": getConfig("gemini_modelo"), "resposta": strings.TrimSpace(resp), "ms": time.Since(ini).Milliseconds()})
+}
+
+func fmtMin(m int) string {
+	if m <= 0 {
+		return "?"
+	}
+	if m < 60 {
+		return fmt.Sprintf("%d min", m)
+	}
+	if m%60 == 0 {
+		return fmt.Sprintf("%dh", m/60)
+	}
+	return fmt.Sprintf("%dh%02d", m/60, m%60)
 }

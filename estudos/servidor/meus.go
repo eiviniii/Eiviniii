@@ -238,7 +238,7 @@ func postNotaIA(w http.ResponseWriter, r *http.Request) {
 		falha(w, fmt.Errorf("ação inválida"), 400)
 		return
 	}
-	resp, err := chamarGemini(inst, []conteudoIA{{"user", []parteIA{{cortar(b.Texto, 200000)}}}}, false, 120*time.Second)
+	resp, err := chamarGemini(inst, []conteudoIA{{"user", []parteIA{{Text: cortar(b.Texto, 200000)}}}}, false, 120*time.Second)
 	if err != nil {
 		falha(w, err, 502)
 		return
@@ -417,7 +417,7 @@ func postGerarFlashcards(w http.ResponseWriter, r *http.Request) {
 		b.Quantidade = 15
 	}
 	pedido := fmt.Sprintf("Crie %d flashcards.\n\nMATERIAL:\n%s", b.Quantidade, cortar(texto, 250000))
-	resp, err := chamarGemini(instrucaoFlashcards, []conteudoIA{{"user", []parteIA{{pedido}}}}, true, 180*time.Second)
+	resp, err := chamarGemini(instrucaoFlashcards, []conteudoIA{{"user", []parteIA{{Text: pedido}}}}, true, 180*time.Second)
 	if err != nil {
 		falha(w, err, 502)
 		return
@@ -542,9 +542,9 @@ func getHoje(w http.ResponseWriter, r *http.Request) {
 	db.QueryRow(`SELECT COUNT(*) FROM questoes q WHERE (SELECT correta FROM respostas WHERE questao_id=q.id ORDER BY id DESC LIMIT 1)=0`).Scan(&erradas)
 	db.QueryRow(`SELECT COALESCE(SUM(minutos),0) FROM sessoes WHERE date(inicio)=date('now','localtime')`).Scan(&minutos)
 	// próximas datas dos editais analisados pela IA
-	eventos, _ := linhas(db.Query(`SELECT e.id AS edital_id, COALESCE(json_extract(e.analise,'$.concurso'), e.nome) AS concurso,
+	eventos, _ := linhas(db.Query(`SELECT e.id AS edital_id, COALESCE(json_extract(COALESCE(e.analise,e.analise_local),'$.concurso'), e.nome) AS concurso,
 		json_extract(j.value,'$.evento') AS evento, json_extract(j.value,'$.data') AS data
-		FROM editais e, json_each(CASE WHEN json_valid(e.analise) THEN e.analise ELSE '{}' END, '$.cronograma') j
+		FROM editais e, json_each(CASE WHEN json_valid(COALESCE(e.analise,e.analise_local)) THEN COALESCE(e.analise,e.analise_local) ELSE '{}' END, '$.cronograma') j
 		WHERE json_extract(j.value,'$.data') >= date('now','localtime')
 		ORDER BY data LIMIT 4`))
 	// próximas aulas do cronograma ainda não estudadas

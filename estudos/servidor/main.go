@@ -56,6 +56,7 @@ func main() {
 		log.Fatal("erro no banco: ", err)
 	}
 	defer db.Close()
+	go refazAnalisesLocais()
 
 	mux := http.NewServeMux()
 	registrarRotas(mux)
@@ -127,7 +128,19 @@ func cors(h http.Handler) http.Handler {
 			return
 		}
 		h.ServeHTTP(w, r)
+		if r.Method != http.MethodGet && mudaAgenda(r.URL.Path) {
+			avisarMudancaAgenda() // Google Agenda acompanha as mudanças
+		}
 	})
+}
+
+func mudaAgenda(p string) bool {
+	for _, pre := range []string{"/api/cronograma", "/api/aulas", "/api/aula/", "/api/revisoes", "/api/edita", "/api/plano", "/api/cursos"} {
+		if strings.HasPrefix(p, pre) {
+			return true
+		}
+	}
+	return false
 }
 
 type noDirFS struct{ fs http.FileSystem }

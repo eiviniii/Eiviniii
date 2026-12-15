@@ -130,12 +130,17 @@
       <input type="text" id="nomeCurso" placeholder="Nome do curso (opcional)">
       <div class="linha"><button class="pri" id="bCrono">Capturar cronograma</button></div>
       <label class="chave"><span>Passar por todas as semanas (não mexa na aba até terminar)</span><input type="checkbox" id="todas" checked><i></i></label>
+      <label class="chave"><span>⏱ Abrir cada aula: ler a <b>duração real</b> do vídeo</span><input type="checkbox" id="visitar"><i></i></label>
+      <label class="chave" id="linhaBaixarPdf"><span>📥 …e baixar os PDFs da aula para o pendrive</span><input type="checkbox" id="visitarPdf" checked><i></i></label>
+      <div class="dica">Abrir as aulas leva ~10 s por aula. Se parar no meio, da próxima vez continua de onde parou.</div>
     </section>
     <section>
       <h3>🃏 Flashcards do Prodez</h3>
       <div class="dica">Abra a janela <b>Flashcards</b> do site e clique abaixo: leio cada card, vejo a resposta e crio no sistema com revisão espaçada.</div>
       <div class="linha"><button class="pri" id="bFC">Importar flashcards</button><input type="number" id="fcMax" value="300" min="1" max="5000" style="flex:.35;text-align:center"><span class="dica" style="flex:.25">no máx.</span></div>
       <div class="barra" id="fcBarra" hidden><i></i></div>
+      <label class="chave"><span>🔬 <b>Modo análise</b>: enquanto estudo os flashcards no Prodez, anotar cada card, minha resposta e se acertei</span><input type="checkbox" id="fcAnalise"><i></i></label>
+      <div class="dica" id="fcAnaliseInfo"></div>
     </section>
   </div>
 

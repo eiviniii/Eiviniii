@@ -123,10 +123,14 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 		{"anotacoes", "materia", "TEXT"},
 		{"anotacoes", "atualizado_em", "TEXT"},
 		{"anotacoes", "fixada", "INTEGER DEFAULT 0"},
-		{"aulas", "duracao_min", "INTEGER"},   // duração da videoaula, quando a plataforma mostra
-		{"cursos", "data_inicio", "TEXT"},     // segunda-feira da Semana 1 (para saber o que é de hoje)
-		{"cursos", "min_por_aula", "INTEGER"}, // estimativa quando a aula não tem duração
-		{"respostas", "tempo_seg", "INTEGER"}, // tempo para resolver a questão
+		{"aulas", "duracao_min", "INTEGER"},
+		{"editais", "analise_local", "TEXT"},           // leitura automática do edital (sem IA)
+		{"cursos", "cor", "TEXT"},                      // cor do curso (tema personalizado)
+		{"aulas", "duracao_real", "INTEGER DEFAULT 0"}, // 1 = duração lida do vídeo da aula
+		{"aulas", "visitada_em", "TEXT"},               // quando a extensão abriu a aula (duração + PDFs)
+		{"cursos", "data_inicio", "TEXT"},              // segunda-feira da Semana 1 (para saber o que é de hoje)
+		{"cursos", "min_por_aula", "INTEGER"},          // estimativa quando a aula não tem duração
+		{"respostas", "tempo_seg", "INTEGER"},          // tempo para resolver a questão
 	}
 	for _, c := range colunas {
 		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+c.tabela+`') WHERE name=?`, c.coluna).Scan(&tem)
@@ -139,7 +143,18 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 	if _, err := d.Exec(esquemaNovidades); err != nil {
 		return nil, err
 	}
+
 	if _, err := d.Exec(esquemaExtras); err != nil {
+		return nil, err
+	}
+	// v1.5 (depende das tabelas de esquemaExtras)
+	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('flashcards') WHERE name='assunto'`).Scan(&tem)
+	if tem == 0 {
+		if _, err := d.Exec(`ALTER TABLE flashcards ADD COLUMN assunto TEXT`); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := d.Exec(esquemaV15 + esquemaGoogle); err != nil {
 		return nil, err
 	}
 	return d, nil

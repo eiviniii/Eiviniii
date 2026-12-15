@@ -360,7 +360,7 @@ func extrairDoArquivo(id int64, ia bool) (int, error) {
 	if !ia {
 		return salvarQuestoes(id, materia, "auto", extrairQuestoes(texto)), nil
 	}
-	resp, err := chamarGemini(instrucaoQuestoes, []conteudoIA{{"user", []parteIA{{cortar(texto, 300000)}}}}, true, 240*time.Second)
+	resp, err := chamarGemini(instrucaoQuestoes, []conteudoIA{{"user", []parteIA{{Text: cortar(texto, 300000)}}}}, true, 240*time.Second)
 	if err != nil {
 		return 0, err
 	}
@@ -582,7 +582,7 @@ func analisarEdital(id int64) error {
 	if strings.TrimSpace(texto) == "" {
 		return fmt.Errorf("não consegui ler o texto do PDF do edital (pode ser escaneado/imagem)")
 	}
-	resp, err := chamarGemini(instrucaoEdital, []conteudoIA{{"user", []parteIA{{"EDITAL:\n" + cortar(texto, 700000)}}}}, true, 300*time.Second)
+	resp, err := chamarGemini(instrucaoEdital, []conteudoIA{{"user", []parteIA{{Text: "EDITAL:\n" + cortar(texto, 700000)}}}}, true, 300*time.Second)
 	if err != nil {
 		return err
 	}
@@ -628,6 +628,7 @@ func postEdital(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
+	guardarAnaliseLocal(id, texto)
 	// a interface relê o PDF com o pdf.js (texto melhor) e então pede a análise
 	responder(w, map[string]any{"ok": true, "id": id, "caminho": filepath.ToSlash(rel), "caracteres": len(texto), "ia": getConfig("gemini_chave") != ""})
 }
@@ -643,8 +644,8 @@ func postAnalisarEdital(w http.ResponseWriter, r *http.Request) {
 
 func getEditais(w http.ResponseWriter, r *http.Request) {
 	l, err := linhas(db.Query(`SELECT id,nome,caminho,criado_em,
-		json_extract(analise,'$.orgao') AS orgao, json_extract(analise,'$.concurso') AS concurso, json_extract(analise,'$.banca') AS banca,
-		analise IS NOT NULL AS analisado FROM editais ORDER BY id DESC`))
+		json_extract(COALESCE(analise,analise_local),'$.orgao') AS orgao, json_extract(COALESCE(analise,analise_local),'$.concurso') AS concurso,
+		json_extract(COALESCE(analise,analise_local),'$.banca') AS banca, analise IS NOT NULL AS analisado, analise_local IS NOT NULL AS lido FROM editais ORDER BY id DESC`))
 	if err != nil {
 		falha(w, err, 500)
 		return
@@ -653,13 +654,21 @@ func getEditais(w http.ResponseWriter, r *http.Request) {
 }
 
 func getEdital(w http.ResponseWriter, r *http.Request) {
-	var nome, caminho, texto, analise, criado string
-	if err := db.QueryRow(`SELECT nome,caminho,COALESCE(texto,''),COALESCE(analise,''),criado_em FROM editais WHERE id=?`, r.PathValue("id")).
-		Scan(&nome, &caminho, &texto, &analise, &criado); err != nil {
+	var nome, caminho, texto, analise, local, criado string
+	if err := db.QueryRow(`SELECT nome,caminho,COALESCE(texto,''),COALESCE(analise,''),COALESCE(analise_local,''),criado_em FROM editais WHERE id=?`, r.PathValue("id")).
+		Scan(&nome, &caminho, &texto, &analise, &local, &criado); err != nil {
 		falha(w, fmt.Errorf("edital não encontrado"), 404)
 		return
 	}
 	resp := map[string]any{"id": r.PathValue("id"), "nome": nome, "caminho": caminho, "criado_em": criado, "datas": datasNoTexto(texto), "caracteres": len(texto)}
+	resp["ia"] = analise != ""
+	if analise == "" && local == "" && len(texto) > 200 {
+		guardarAnaliseLocal(r.PathValue("id"), texto)
+		db.QueryRow(`SELECT COALESCE(analise_local,'') FROM editais WHERE id=?`, r.PathValue("id")).Scan(&local)
+	}
+	if analise == "" {
+		analise = local
+	}
 	if analise != "" {
 		var a any
 		json.Unmarshal([]byte(analise), &a)
@@ -766,6 +775,7 @@ func postTexto(w http.ResponseWriter, r *http.Request) {
 	case "edital":
 		if texto != "" {
 			db.Exec(`UPDATE editais SET texto=? WHERE id=?`, texto, id)
+			guardarAnaliseLocal(id, texto)
 		}
 		db.Exec(`UPDATE editais SET texto_fonte=? WHERE id=?`, fonte, id)
 		responder(w, map[string]any{"ok": true, "caracteres": len(texto)})

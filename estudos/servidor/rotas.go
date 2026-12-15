@@ -19,7 +19,7 @@ import (
 
 func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.4"})
+		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.5"})
 	})
 	m.HandleFunc("POST /api/painel", postPainel)
 	m.HandleFunc("GET /api/painel", getPainel)
@@ -56,6 +56,8 @@ func registrarRotas(m *http.ServeMux) {
 	registrarSugestoes(m)
 	registrarPlano(m)
 	registrarNovidades(m)
+	registrarV15(m)
+	registrarGoogle(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -223,7 +225,7 @@ func postCronograma(w http.ResponseWriter, r *http.Request) {
 		}
 		_, err := tx.Exec(`INSERT INTO aulas(curso_id,semana,dia,ordem,materia,professor,titulo,url,concluida,duracao_min) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,0))
 			ON CONFLICT(curso_id,semana,dia,titulo) DO UPDATE SET ordem=excluded.ordem, concluida=excluded.concluida,
-			 duracao_min=COALESCE(excluded.duracao_min,duracao_min),
+			 duracao_min=CASE WHEN COALESCE(duracao_real,0)=1 THEN duracao_min ELSE COALESCE(excluded.duracao_min,duracao_min) END,
 			 materia=COALESCE(NULLIF(materia,''),NULLIF(excluded.materia,'')),
 			 professor=COALESCE(NULLIF(excluded.professor,''),professor),
 			 url=COALESCE(NULLIF(excluded.url,''),url)`,
@@ -410,7 +412,15 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 	if nome == "" {
 		nome = cab.Filename
 	}
-	aulaID, matAula, _, semana := aulaPorURL(r.FormValue("aula_url"))
+	var aulaID int64
+	var matAula string
+	var semana int
+	if id, _ := strconv.ParseInt(r.FormValue("aula_id"), 10, 64); id > 0 {
+		db.QueryRow(`SELECT id,COALESCE(materia,''),COALESCE(semana,0) FROM aulas WHERE id=?`, id).Scan(&aulaID, &matAula, &semana)
+	}
+	if aulaID == 0 {
+		aulaID, matAula, _, semana = aulaPorURL(r.FormValue("aula_url"))
+	}
 	if aulaID == 0 {
 		aulaID, matAula, _, semana = aulaPorTitulo(r.FormValue("aula_titulo"), "")
 	}

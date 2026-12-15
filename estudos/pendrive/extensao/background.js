@@ -251,7 +251,7 @@ function progressoCaptura() {
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#3b5bdb' }).catch(() => {});
 }
 
-async function capturarCursoInteiro(tabId, nomeCurso) {
+async function capturarCursoInteiro(tabId, nomeCurso, opc = {}) {
   const tab = await chrome.tabs.get(tabId);
   const urlCurso = tab.url;
   const info = await noSite(tabId, 'cursoInfo');
@@ -292,6 +292,17 @@ async function capturarCursoInteiro(tabId, nomeCurso) {
         const env = await api('cronograma', { json: { curso, aulas: r.aulas } }).catch(() => ({ aulas: 0 }));
         total += env.aulas || 0;
         relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
+        if (opc.visitar) {
+          const abrirModulo = async () => {
+            await chrome.tabs.update(tabId, { url: urlCurso });
+            await esperarPagina(tabId, 'listarModulos', [], (x) => x?.length >= 1, 25000);
+            if (m.href) await chrome.tabs.update(tabId, { url: m.href });
+            else await noSite(tabId, 'clicarModulo', m.indice ?? i);
+            return !!(await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana }], estavel(), 25000));
+          };
+          const v = await visitarAulasDoModulo(tabId, r.aulas, { ...opc, cursoUrl: curso.url, rotulo: m.rotulo, abrirModulo });
+          relatorio.push(`   ↳ ${v.visitadas} aulas abertas, ${v.pdfs} PDFs, ${Math.round(v.minutos / 60 * 10) / 10} h de vídeo`);
+        }
       } else {
         relatorio.push(`${m.rotulo}: não consegui ler`);
         if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
@@ -303,6 +314,105 @@ async function capturarCursoInteiro(tabId, nomeCurso) {
   }
   curso = curso || { nome: nomeCurso || 'Curso', url: urlCurso };
   return { curso, aulas: [], total, relatorio, jaSalvo: true };
+}
+
+// Duração real do vídeo da aula aberta, em minutos (procura em todos os quadros: o player costuma ser um iframe)
+async function lerDuracaoVideo(tabId, limite = 12000) {
+  const fim = Date.now() + limite;
+  let tentativas = 0;
+  while (Date.now() < fim) {
+    const res = await chrome.scripting.executeScript({
+      target: { tabId, allFrames: true }, world: 'MAIN',
+      func: async () => {
+        const seg = [];
+        const hms = (t) => { const p = t.split(':').map(Number); return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+        for (const v of document.querySelectorAll('video,audio')) {
+          if (!(v.duration > 0 && isFinite(v.duration))) {
+            try { if (v.preload === 'none') v.preload = 'metadata'; } catch {}
+            await new Promise((ok) => { const t = setTimeout(ok, 2500); v.addEventListener('loadedmetadata', () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('durationchange', () => { clearTimeout(t); ok(); }, { once: true }); });
+          }
+          if (v.duration > 0 && isFinite(v.duration)) seg.push(v.duration);
+        }
+        if (!seg.length) {
+          // texto do player: "12:03 / 39:26", ou um elemento de duração (vjs-duration, plyr__time--duration...)
+          for (const el of document.querySelectorAll('[class*=duration i],[class*=duracao i],[data-duration],time')) {
+            const d = +el.getAttribute('data-duration');
+            if (d > 0) { seg.push(d); continue; }
+            const m = (el.textContent || '').trim().match(/^(?:[-\/]\s*)?((?:\d{1,2}:)?\d{1,2}:\d{2})$/);
+            if (m && hms(m[1]) > 0) seg.push(hms(m[1]));
+          }
+          const m = (document.body?.innerText || '').match(/\d{1,2}:\d{2}(?::\d{2})?\s*\/\s*((?:\d{1,2}:)?\d{1,2}:\d{2})/);
+          if (m && hms(m[1]) > 0) seg.push(hms(m[1]));
+        }
+        const player = document.querySelectorAll('video,audio,iframe,[class*=player i],[id*=player i]').length;
+        return { seg: seg.length ? Math.max(...seg) : 0, player };
+      },
+    }).catch(() => []);
+    const s = Math.max(0, ...res.map((x) => x?.result?.seg || 0));
+    if (s > 0) return Math.max(1, Math.round(s / 60));
+    // nenhum player na página (nem em iframes) depois de ~3 s: a aula não tem vídeo
+    if (++tentativas >= 2 && !res.some((x) => x?.result?.player)) return 0;
+    await dormir(1500);
+  }
+  return 0;
+}
+
+// Abre uma aula do cronograma, lê a duração do vídeo e baixa os PDFs ligando-os à aula.
+async function visitarAula(tabId, a, opc) {
+  const antes = (await chrome.tabs.get(tabId)).url;
+  if (a.url && /^https?:/.test(a.url)) await chrome.tabs.update(tabId, { url: a.url });
+  else if (!(await noSite(tabId, 'clicarAula', (a.ordem || 1) - 1, a.titulo))) return { ok: false, motivo: 'não achei o card' };
+  const pag = await esperarPagina(tabId, 'lerMateriais', [], (x) => x && x.titulo && x.aula_url !== antes, 20000);
+  if (!pag) return { ok: false, motivo: 'a aula não abriu' };
+  const minutos = await lerDuracaoVideo(tabId);
+  // primeiro liga o endereço da página à aula do cronograma (o título do card é o que está salvo)
+  const info = await api('aula/duracao', { json: { url: pag.aula_url, titulo: a.titulo, titulo_pagina: pag.titulo, materia: pag.materia || a.materia, curso_url: opc.cursoUrl, minutos } }).catch(() => ({}));
+  let pdfs = 0, falhas = 0;
+  if (opc.baixar) {
+    const r = await lerAulaAtual(tabId).catch(() => null);
+    if (r) {
+      const itens = r.itens.filter((x) => x.url || x.bytes);
+      if (itens.length) {
+        const res = await baixarTodos(tabId, itens, { materia: info.materia || r.materia || a.materia || '', aula_url: pag.aula_url, titulo: a.titulo, aula_id: info.id, silencioso: true });
+        pdfs = res.filter((x) => x.ok).length; falhas = res.filter((x) => !x.ok).length;
+      }
+    }
+  }
+  return { ok: true, minutos, pdfs, falhas, id: info.id };
+}
+
+// abre, uma por uma, as aulas da semana que está aberta (pula as que já foram visitadas antes)
+async function visitarAulasDoModulo(tabId, aulas, opc) {
+  const res = { visitadas: 0, pdfs: 0, minutos: 0, falhas: 0 };
+  const feitas = await api('aulas/visitadas?curso_url=' + encodeURIComponent(opc.cursoUrl || '')).catch(() => []);
+  const jaFeita = new Set(feitas.filter((f) => f.real || !opc.baixar || f.arquivos > 0).map((f) => (f.titulo || '').toLowerCase()));
+  const pendentes = aulas.filter((a) => a.titulo && (opc.refazer || !jaFeita.has(a.titulo.toLowerCase())));
+  const paginaModulo = (await chrome.tabs.get(tabId)).url;
+  let precisaVoltar = false;
+  for (let k = 0; k < pendentes.length; k++) {
+    if (capturaAtual?.cancelar) break;
+    const a = pendentes[k];
+    if (capturaAtual) { capturaAtual.modulo = `${opc.rotulo || ''} · aula ${k + 1}/${pendentes.length}: ${a.titulo}`.slice(0, 120); capturaAtual.aulasVisitadas = (capturaAtual.aulasVisitadas || 0); }
+    if (precisaVoltar && !a.url) {
+      const ok = await voltarAoModulo(tabId, opc.abrirModulo || (async () => { await chrome.tabs.update(tabId, { url: paginaModulo }); return !!(await esperarPagina(tabId, 'lerCronograma', [{}], estavel(), 20000)); }), aulas.length);
+      if (!ok) { res.falhas++; break; }
+    }
+    const r = await visitarAula(tabId, a, opc).catch((e) => ({ ok: false, motivo: e.message }));
+    precisaVoltar = true;
+    if (!r.ok) { res.falhas++; continue; }
+    res.visitadas++; res.pdfs += r.pdfs || 0; res.minutos += r.minutos || 0;
+    if (capturaAtual) capturaAtual.aulasVisitadas = (capturaAtual.aulasVisitadas || 0) + 1;
+  }
+  if (precisaVoltar) await voltarAoModulo(tabId, async () => true, aulas.length).catch(() => {});
+  return res;
+}
+
+// volta para a página da semana: primeiro pelo "voltar" do navegador (rápido), senão abre o módulo de novo
+async function voltarAoModulo(tabId, abrirModulo, quantas) {
+  await chrome.tabs.goBack(tabId).catch(() => {});
+  const r = await esperarPagina(tabId, 'lerCronograma', [{}], (x) => x?.aulas?.length === quantas, 6000);
+  if (r) return true;
+  return abrirModulo();
 }
 
 async function lerAulaAtual(tabId) {
@@ -416,6 +526,7 @@ async function enviarArquivo({ blob, tipo, disp, final }, item, meta) {
   fd.append('materia', meta.materia || '');
   fd.append('aula_url', meta.aula_url || '');
   fd.append('aula_titulo', meta.titulo || '');
+  if (meta.aula_id) fd.append('aula_id', String(meta.aula_id));
   fd.append('origem_url', item.url);
   return api('arquivos', { method: 'POST', body: fd });
 }
@@ -533,6 +644,7 @@ function progressoImportacao() {
 async function importarFlashcards(tabId, maximo = 300) {
   if (importacao) return { emAndamento: true, ...importacao };
   importacao = { tabId, feitos: 0, novos: 0, repetidos: 0, total: 0, cancelar: false, viaJSON: 0 };
+  await ligarAnalise(tabId, false).catch(() => {}); // a importação clica sozinha: não conta como estudo
   await instalarEspiao(tabId);
   const lote = [];
   const enviarLote = async () => {
@@ -572,6 +684,7 @@ async function importarFlashcards(tabId, maximo = 300) {
   } finally {
     chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
     importacao = null;
+    chrome.storage.local.get('fcAnalise').then((o) => { if (o.fcAnalise) ligarAnalise(tabId, true).catch(() => {}); });
   }
 }
 
@@ -606,6 +719,20 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 });
 
 // ---------- captura automática do painel nos sites ativados ----------
+// modo análise dos flashcards: liga sozinho em toda página do Prodez enquanto estiver ativado
+async function ligarAnalise(tabId, ligar) {
+  return noSite(tabId, 'observarFlashcards', ligar);
+}
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== 'complete' || !tab.url?.startsWith('http') || capturaAtual) return;
+  const { fcAnalise } = await chrome.storage.local.get('fcAnalise');
+  if (!fcAnalise) return;
+  const { hostAnalise = '' } = await chrome.storage.local.get('hostAnalise');
+  const host = new URL(tab.url).hostname;
+  if (!/(^|\.)prodezconcursos\.com\.br$/.test(host) && host !== hostAnalise) return;
+  setTimeout(() => ligarAnalise(tabId, true).catch(() => {}), 1500);
+});
+
 chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
   if (info.status !== 'complete' || !tab.url?.startsWith('http')) return;
   if (capturaAtual) return; // a captura do cronograma está navegando nesta aba
@@ -647,7 +774,8 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
         if (capturaAtual) return { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo };
         capturaAtual = { tabId: msg.tabId, feitos: 0, total: 0, modulo: '', cancelar: false };
         try {
-          let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso) : null;
+          const opc = { visitar: !!msg.visitar, baixar: msg.baixar !== false, refazer: !!msg.refazer };
+          let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso, opc) : null;
           if (r?.jaSalvo) {
             avisar('Cronograma capturado', `${r.total} aulas salvas em "${r.curso.nome}". ${r.relatorio.slice(-1)[0] || ''}`);
             return { ...r, enviado: { aulas: r.total } };
@@ -656,13 +784,19 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
           if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
           if (!r.aulas.length) return { ...r, enviado: null };
           const enviado = await api('cronograma', { json: r });
+          if (opc.visitar) {
+            // uma semana só (a página aberta): abre as aulas dela
+            capturaAtual.total = r.aulas.length;
+            r.visita = await visitarAulasDoModulo(msg.tabId, r.aulas, { ...opc, cursoUrl: r.curso.url, rotulo: 'Semana' });
+            avisar('Aulas visitadas', `${r.visita.visitadas} aulas · ${r.visita.pdfs} PDFs · ${Math.round(r.visita.minutos / 6) / 10} h de vídeo`);
+          }
           return { ...r, enviado };
         } finally {
           chrome.action.setBadgeText({ tabId: msg.tabId, text: '' }).catch(() => {});
           capturaAtual = null;
         }
       }
-      case 'statusCaptura': return capturaAtual ? { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo } : { emAndamento: false };
+      case 'statusCaptura': return capturaAtual ? { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo, aulasVisitadas: capturaAtual.aulasVisitadas || 0 } : { emAndamento: false };
       case 'pararCaptura': if (capturaAtual) capturaAtual.cancelar = true; return { ok: true };
       case 'materiais': {
         const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
@@ -690,6 +824,19 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
         return { ok: true };
       }
       case 'flashcards': return importarFlashcards(msg.tabId, Math.max(1, Math.min(5000, msg.maximo || 300)));
+      case 'fcObservado': {
+        const r = await api('flashcards/observado', { json: msg.dados });
+        if (remetente.tab?.id) chrome.action.setBadgeText({ tabId: remetente.tab.id, text: msg.dados.acertou === false ? '✘' : '✔' }).catch(() => {});
+        return r;
+      }
+      case 'analiseFlashcards': {
+        await chrome.storage.local.set({ fcAnalise: !!msg.ligar });
+        const t = msg.tabId && (await chrome.tabs.get(msg.tabId).catch(() => null));
+        if (t?.url?.startsWith('http')) await chrome.storage.local.set({ hostAnalise: new URL(t.url).hostname });
+        if (msg.tabId) await ligarAnalise(msg.tabId, !!msg.ligar).catch(() => {});
+        return { ok: true };
+      }
+      case 'statusAnalise': return api('flashcards/estudo?dias=30').catch(() => null);
       case 'statusFlashcards': return importacao ? { emAndamento: true, ...importacao } : { emAndamento: false };
       case 'pararFlashcards': if (importacao) importacao.cancelar = true; return { ok: true };
       case 'capturarAberto': {
