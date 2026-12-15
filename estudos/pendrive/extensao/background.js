@@ -28,7 +28,7 @@ async function api(caminho, opcoes = {}) {
   let r;
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
-      r = await fetch((await servidor(tentativa > 0)) + '/api/' + caminho, opcoes);
+      r = await fetch((await servidor(tentativa > 0)) + '/api/' + caminho, { signal: AbortSignal.timeout(opcoes.body instanceof FormData ? 300e3 : 120e3), ...opcoes });
       // respondeu, mas não é o sistema (outro programa nessa porta)? procura de novo
       if (!(r.headers.get('content-type') || '').includes('json') && tentativa === 0) { r = null; continue; }
       break;
@@ -41,14 +41,22 @@ async function api(caminho, opcoes = {}) {
 }
 
 // roda uma função do coletor.js dentro da aba
+// Nada pode ficar esperando para sempre (era isso que "travava" a captura): cada passo tem um prazo.
+function comPrazo(promessa, ms, oque) {
+  let t;
+  return Promise.race([promessa, new Promise((_, nao) => { t = setTimeout(() => nao(new Error(`${oque} demorou demais (${Math.round(ms / 1000)} s)`)), ms); })]).finally(() => clearTimeout(t));
+}
+const PRAZO_SITE = { lerMateriais: 300e3, lerTodasSemanas: 240e3, ensinar: 600e3, observarFlashcards: 600e3 };
 async function noSite(tabId, funcao, ...args) {
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['coletor.js'] });
-  const [res] = await chrome.scripting.executeScript({
-    target: { tabId },
-    func: (f, a) => window.__estudos[f](...a),
-    args: [funcao, args],
-  });
-  return res?.result;
+  return comPrazo((async () => {
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['coletor.js'] });
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (f, a) => window.__estudos[f](...a),
+      args: [funcao, args],
+    });
+    return res?.result;
+  })(), PRAZO_SITE[funcao] || 60e3, 'A página');
 }
 
 // Instala no próprio site (mundo MAIN) um registro dos arquivos que a página baixa (fetch/XHR/window.open).
@@ -248,6 +256,14 @@ async function colherDeAba(url, espera = 9000, origemTab = null) {
 // lê o arquivo de uma aba de visualizador (a que o site abriu ou uma que nós abrimos):
 // 1) a aba é o próprio PDF (https ou blob:)  2) bytes que a página baixou  3) iframe/embed/link de download
 // 4) o botão "Baixar"/"Download" lá em cima: se for link, baixa o link; se for botão, clica e pega o que a página baixar
+// só fecha abas de visualizador que a própria leitura abriu; nunca a aba do curso, da captura ou outra página de curso
+function podeFechar(t, tabAula) {
+  if (!t || t.id === tabAula || t.id === capturaAtual?.tabId) return false;
+  const u = t.url || t.pendingUrl || '';
+  if (/\/cursos?\//i.test(u) && !/\.pdf(\?|#|$)/i.test(u)) return false;
+  if (capturaAtual?.urlCurso && u.split(/[?#]/)[0] === capturaAtual.urlCurso.split(/[?#]/)[0]) return false;
+  return true;
+}
 const diagnosticoAbas = {};
 function diag(tabId, txt) { (diagnosticoAbas[tabId] = diagnosticoAbas[tabId] || []).push(txt); }
 async function colherNaAba(tabId, espera = 9000, origemTab = null) {
@@ -350,33 +366,151 @@ let capturaAtual = null; // { tabId, feitos, total, modulo, cancelar }
 
 function progressoCaptura() {
   if (!capturaAtual) return;
+  capturaAtual.atualizado = Date.now();
   const { tabId, feitos, total } = capturaAtual;
   chrome.action.setBadgeText({ tabId, text: total ? `${feitos}/${total}` : '…' }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ tabId, color: '#3b5bdb' }).catch(() => {});
 }
 
-async function capturarCursoInteiro(tabId, nomeCurso, opc = {}) {
+// ---------- captura que não se perde: progresso guardado, roda separada da janelinha, vigia de travamento ----------
+async function salvarCaptura(parcial) {
+  const { captura = {} } = await chrome.storage.local.get('captura');
+  const novo = { ...captura, ...parcial, atualizado: Date.now() };
+  if (capturaAtual) capturaAtual.atualizado = novo.atualizado;
+  await chrome.storage.local.set({ captura: novo });
+  return novo;
+}
+
+// roda a captura "solta" (não depende da janelinha aberta nem do limite de 5 min do navegador para uma mensagem)
+async function rodarCaptura(tabId, pedido, retomar = null) {
+  const eu = (capturaAtual = { tabId, feitos: 0, total: 0, modulo: '', cancelar: false, atualizado: Date.now() });
+  chrome.alarms.create('captura-vigia', { periodInMinutes: 1 });
+  const opc = { visitar: !!pedido.visitar, baixar: pedido.baixar !== false, refazer: !!pedido.refazer };
+  if (!retomar) await chrome.storage.local.set({ captura: { status: 'rodando', pedido, tabId, iniciado: Date.now(), atualizado: Date.now(), proximo: 0, relatorio: [] } });
+  else await salvarCaptura({ status: 'rodando', pedido, tabId, erro: '' });
+  try {
+    if (pedido.todas) {
+      const r = await capturarCursoInteiro(tabId, pedido.nomeCurso, opc, retomar);
+      if (capturaAtual !== eu) return; // foi parada ou substituída
+      if (!r) throw new Error('Esta página não mostra as semanas/módulos do curso. Abra a página do curso (onde aparecem "Semana 01, Semana 02…").');
+      const fim = eu.cancelar ? 'parada' : 'concluida';
+      await salvarCaptura({ status: fim, resultado: { total: r.total, curso: r.curso.nome, relatorio: r.relatorio }, visto: false });
+      if (fim === 'concluida') avisar('Cronograma capturado', `${r.total} aulas salvas em "${r.curso.nome}". ${r.relatorio.slice(-1)[0] || ''}`);
+    } else {
+      // só a semana aberta, abrindo cada aula
+      const r = await noSite(tabId, 'lerCronograma');
+      if (pedido.nomeCurso) r.curso.nome = pedido.nomeCurso;
+      if (!r.aulas.length) throw new Error('Não encontrei aulas nesta página.');
+      const env = await api('cronograma', { json: r });
+      eu.total = r.aulas.length; eu.urlCurso = (await chrome.tabs.get(tabId)).url;
+      await salvarCaptura({ urlCurso: eu.urlCurso });
+      const v = await visitarAulasDoModulo(tabId, r.aulas, { ...opc, cursoUrl: r.curso.url, rotulo: 'Semana' });
+      if (capturaAtual !== eu) return;
+      const rel = [`⏱ ${v.visitadas} aulas abertas · ${v.pdfs} PDFs · ${Math.round(v.minutos / 6) / 10} h de vídeo${v.falhas ? ` · ${v.falhas} não abriram` : ''}`];
+      await salvarCaptura({ status: eu.cancelar ? 'parada' : 'concluida', resultado: { total: env.aulas, curso: r.curso.nome, relatorio: rel }, visto: false });
+      if (!eu.cancelar) avisar('Aulas visitadas', rel[0]);
+    }
+  } catch (e) {
+    if (capturaAtual !== eu) return;
+    await salvarCaptura({ status: 'erro', erro: e.message });
+    avisar('A captura parou', `${e.message} — abra a extensão e clique em "Continuar de onde parou".`);
+  } finally {
+    if (capturaAtual === eu) {
+      capturaAtual = null;
+      chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+      chrome.alarms.clear('captura-vigia');
+    }
+  }
+}
+
+async function pararCaptura() {
+  const eu = capturaAtual;
+  if (eu) eu.cancelar = true;
+  capturaAtual = null; // libera na hora, mesmo se algum passo estiver pendurado
+  chrome.alarms.clear('captura-vigia');
+  const { captura } = await chrome.storage.local.get('captura');
+  if (captura?.status === 'rodando') await salvarCaptura({ status: 'parada' });
+  const tabId = eu?.tabId ?? captura?.tabId;
+  if (tabId != null) {
+    chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+    const url = eu?.urlCurso || captura?.urlCurso;
+    if (url) chrome.tabs.update(tabId, { url }).catch(() => {});
+  }
+  return { ok: true };
+}
+
+async function continuarCaptura(tabIdPreferido) {
+  if (capturaAtual) return { emAndamento: true };
+  const { captura } = await chrome.storage.local.get('captura');
+  if (!captura?.pedido) throw new Error('Não há captura para continuar.');
+  let tab = await chrome.tabs.get(captura.tabId).catch(() => null);
+  if (!tab && tabIdPreferido != null) tab = await chrome.tabs.get(tabIdPreferido).catch(() => null);
+  if (!tab) tab = await chrome.tabs.create({ url: captura.urlCurso || 'about:blank', active: true });
+  if (captura.urlCurso && tab.url !== captura.urlCurso) await chrome.tabs.update(tab.id, { url: captura.urlCurso });
+  if (captura.urlCurso) await esperarPagina(tab.id, captura.pedido.todas ? 'listarModulos' : 'lerCronograma', [], (r) => (Array.isArray(r) ? r.length >= 2 : r?.aulas?.length), 30000);
+  rodarCaptura(tab.id, captura.pedido, captura); // não espera: roda solta
+  return { emAndamento: true, continuando: true };
+}
+
+// vigia: a cada minuto confere se a captura está andando; se o navegador reiniciou a extensão, continua sozinha;
+// se ficou parada muito tempo no mesmo passo, recomeça daquele módulo (na 2ª vez pula o módulo)
+chrome.alarms.onAlarm.addListener(async (alarme) => {
+  if (alarme.name !== 'captura-vigia') return;
+  const { captura } = await chrome.storage.local.get('captura');
+  if (!captura || captura.status !== 'rodando') { chrome.alarms.clear('captura-vigia'); return; }
+  if (!capturaAtual) {
+    if ((captura.autoRetomadas || 0) >= 3) { await salvarCaptura({ status: 'erro', erro: 'A extensão foi reiniciada várias vezes.' }); avisar('A captura parou', 'Abra a extensão e clique em "Continuar de onde parou".'); return; }
+    await salvarCaptura({ autoRetomadas: (captura.autoRetomadas || 0) + 1 });
+    continuarCaptura().catch(() => {});
+    return;
+  }
+  if (Date.now() - (capturaAtual.atualizado || 0) < 8 * 60e3) return;
+  const reinicios = (captura.reinicios || 0) + 1;
+  const parcial = { reinicios };
+  if (reinicios >= 2 && captura.pedido?.todas) {
+    const i = capturaAtual.indice ?? captura.proximo ?? 0;
+    parcial.proximo = i + 1; parcial.reinicios = 0;
+    parcial.relatorio = [...(captura.relatorio || []), `⚠️ ${capturaAtual.modulo || 'módulo ' + (i + 1)}: travou duas vezes, pulei (use "Refazer" depois se quiser)`];
+  }
+  capturaAtual.cancelar = true;
+  capturaAtual = null;
+  await salvarCaptura(parcial);
+  continuarCaptura().catch(() => {});
+});
+
+async function capturarCursoInteiro(tabId, nomeCurso, opc = {}, retomar = null) {
   const tab = await chrome.tabs.get(tabId);
-  const urlCurso = tab.url;
+  const urlCurso = retomar?.urlCurso || tab.url;
+  if (retomar && tab.url !== urlCurso) {
+    await chrome.tabs.update(tabId, { url: urlCurso });
+    await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 2, 30000);
+  }
+  const eu = capturaAtual;
+  const parar = () => eu.cancelar || capturaAtual !== eu;
   const info = await noSite(tabId, 'cursoInfo');
   const mods = await noSite(tabId, 'listarModulos');
   if (!mods || mods.length < 2) return null; // não é a página de módulos
   const mesmaOrigem = (u) => { try { return new URL(u).origin === new URL(urlCurso).origin; } catch { return false; } };
   const noCurso = (u) => mesmaOrigem(u) && (!info.seguro || u.split(/[?#]/)[0].startsWith(info.base));
-  capturaAtual.total = mods.length;
+  eu.total = mods.length;
+  eu.urlCurso = urlCurso;
   progressoCaptura();
-  let curso = null, total = 0, semAulasSeguidos = 0;
-  const relatorio = [];
+  let curso = retomar?.curso || null, total = retomar?.total || 0, semAulasSeguidos = 0;
+  const relatorio = retomar?.relatorio || [];
+  const inicio = Math.min(retomar?.proximo || 0, mods.length);
+  if (inicio) relatorio.push(`▶ Continuando do módulo ${inicio + 1} (${mods[inicio]?.rotulo || ''})`);
+  await salvarCaptura({ status: 'rodando', tabId, urlCurso, nomeCurso, opc, proximo: inicio, total, relatorio, curso, totalModulos: mods.length });
   try {
-    for (let i = 0; i < mods.length; i++) {
-      if (capturaAtual.cancelar) { relatorio.push('⏹ Parado por você.'); break; }
+    for (let i = inicio; i < mods.length; i++) {
+      if (parar()) { relatorio.push('⏹ Parado.'); break; }
       const m = mods[i];
-      capturaAtual.feitos = i; capturaAtual.modulo = m.rotulo; progressoCaptura();
+      eu.feitos = i; eu.modulo = m.rotulo; eu.indice = i; progressoCaptura();
+      await salvarCaptura({ proximo: i, modulo: m.rotulo });
       if (i > 0 || (await chrome.tabs.get(tabId)).url !== urlCurso) {
         await chrome.tabs.update(tabId, { url: urlCurso });
         await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 25000);
       }
-      if (capturaAtual.cancelar) { relatorio.push('⏹ Parado por você.'); break; }
+      if (parar()) { relatorio.push('⏹ Parado.'); break; }
       if (m.href) await chrome.tabs.update(tabId, { url: m.href });
       else await noSite(tabId, 'clicarModulo', m.indice ?? i);
       await dormir(1200);
@@ -405,16 +539,22 @@ async function capturarCursoInteiro(tabId, nomeCurso, opc = {}) {
             return !!(await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana }], estavel(), 25000));
           };
           const v = await visitarAulasDoModulo(tabId, r.aulas, { ...opc, cursoUrl: curso.url, rotulo: m.rotulo, abrirModulo });
-          relatorio.push(`   ↳ ${v.visitadas} aulas abertas, ${v.pdfs} PDFs, ${Math.round(v.minutos / 60 * 10) / 10} h de vídeo`);
+          relatorio.push(`   ↳ ${v.visitadas} aulas abertas, ${v.pdfs} PDFs, ${Math.round(v.minutos / 60 * 10) / 10} h de vídeo${v.falhas ? `, ${v.falhas} não abriram` : ''}`);
+          if (parar()) { relatorio.push('⏹ Parado.'); break; }
         }
       } else {
         relatorio.push(`${m.rotulo}: não consegui ler`);
         if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
       }
+      if (parar()) break;
+      // módulo terminado: se parar agora, "Continuar" começa do próximo
+      await salvarCaptura({ proximo: i + 1, total, relatorio, curso, reinicios: 0 });
     }
   } finally {
-    capturaAtual.feitos = capturaAtual.total;
-    await chrome.tabs.update(tabId, { url: urlCurso }).catch(() => {});
+    if (capturaAtual === eu) {
+      eu.feitos = eu.total;
+      await chrome.tabs.update(tabId, { url: urlCurso }).catch(() => {});
+    }
   }
   curso = curso || { nome: nomeCurso || 'Curso', url: urlCurso };
   return { curso, aulas: [], total, relatorio, jaSalvo: true };
@@ -464,9 +604,25 @@ async function lerDuracaoVideo(tabId, limite = 12000) {
 // Abre uma aula do cronograma, lê a duração do vídeo e baixa os PDFs ligando-os à aula.
 async function visitarAula(tabId, a, opc) {
   const antes = (await chrome.tabs.get(tabId)).url;
-  if (a.url && /^https?:/.test(a.url)) await chrome.tabs.update(tabId, { url: a.url });
-  else if (!(await noSite(tabId, 'clicarAula', (a.ordem || 1) - 1, a.titulo))) return { ok: false, motivo: 'não achei o card' };
-  const pag = await esperarPagina(tabId, 'lerMateriais', [], (x) => x && x.titulo && x.aula_url !== antes, 20000);
+  const novas = [];
+  const ouvir = (t) => { if (t.openerTabId === tabId) novas.push(t.id); };
+  chrome.tabs.onCreated.addListener(ouvir);
+  let pag;
+  try {
+    if (a.url && /^https?:/.test(a.url)) await chrome.tabs.update(tabId, { url: a.url });
+    else if (!(await noSite(tabId, 'clicarAula', (a.ordem || 1) - 1, a.titulo))) return { ok: false, motivo: 'não achei o card' };
+    pag = await esperarPagina(tabId, 'lerMateriais', [], (x) => x && x.titulo && x.aula_url !== antes, novas.length ? 4000 : 20000);
+  } finally { chrome.tabs.onCreated.removeListener(ouvir); }
+  if (!pag && novas.length) {
+    // o site abriu a aula numa aba nova: fecha a nova e abre a aula na aba do curso (não deixa abas soltas)
+    const t = await chrome.tabs.get(novas[0]).catch(() => null);
+    const u = t && (t.url || t.pendingUrl);
+    for (const id of novas) chrome.tabs.remove(id).catch(() => {});
+    if (u && /^https?:/.test(u)) {
+      await chrome.tabs.update(tabId, { url: u, active: true });
+      pag = await esperarPagina(tabId, 'lerMateriais', [], (x) => x && x.titulo, 20000);
+    }
+  }
   if (!pag) return { ok: false, motivo: 'a aula não abriu' };
   const minutos = await lerDuracaoVideo(tabId);
   // primeiro liga o endereço da página à aula do cronograma (o título do card é o que está salvo)
@@ -493,8 +649,10 @@ async function visitarAulasDoModulo(tabId, aulas, opc) {
   const pendentes = aulas.filter((a) => a.titulo && (opc.refazer || !jaFeita.has(a.titulo.toLowerCase())));
   const paginaModulo = (await chrome.tabs.get(tabId)).url;
   let precisaVoltar = false;
+  const eu = capturaAtual;
   for (let k = 0; k < pendentes.length; k++) {
-    if (capturaAtual?.cancelar) break;
+    if (eu && (eu.cancelar || capturaAtual !== eu)) break;
+    if (eu) eu.atualizado = Date.now();
     const a = pendentes[k];
     if (capturaAtual) { capturaAtual.modulo = `${opc.rotulo || ''} · aula ${k + 1}/${pendentes.length}: ${a.titulo}`.slice(0, 120); capturaAtual.aulasVisitadas = (capturaAtual.aulasVisitadas || 0); }
     if (precisaVoltar && !a.url) {
@@ -544,7 +702,8 @@ async function lerAulaAtual(tabId) {
       const arqs = await colherNaAba(a.id, 15000, tabId).catch(() => []);
       diagnostico.push(...(diagnosticoAbas[a.id] || [])); delete diagnosticoAbas[a.id];
       if (!arqs.length) diagnostico.push('nada na aba ' + url.slice(0, 100));
-      chrome.tabs.remove(a.id).catch(() => {});
+      if (!podeFechar(t, tabId)) diagnostico.push('não fechei a aba ' + url.slice(0, 80) + ' (parece página do curso)');
+      else chrome.tabs.remove(a.id).catch(() => {});
       chrome.tabs.update(tabId, { active: true }).catch(() => {});
       const j = janelaDe(a.t);
       for (const x of arqs) {
@@ -927,32 +1086,26 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
       }
       case 'cronograma': {
         if (capturaAtual) return { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo };
-        capturaAtual = { tabId: msg.tabId, feitos: 0, total: 0, modulo: '', cancelar: false };
-        try {
-          const opc = { visitar: !!msg.visitar, baixar: msg.baixar !== false, refazer: !!msg.refazer };
-          let r = msg.todas ? await capturarCursoInteiro(msg.tabId, msg.nomeCurso, opc) : null;
-          if (r?.jaSalvo) {
-            avisar('Cronograma capturado', `${r.total} aulas salvas em "${r.curso.nome}". ${r.relatorio.slice(-1)[0] || ''}`);
-            return { ...r, enviado: { aulas: r.total } };
-          }
-          if (!r) r = await noSite(msg.tabId, msg.todas ? 'lerTodasSemanas' : 'lerCronograma');
-          if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
-          if (!r.aulas.length) return { ...r, enviado: null };
-          const enviado = await api('cronograma', { json: r });
-          if (opc.visitar) {
-            // uma semana só (a página aberta): abre as aulas dela
-            capturaAtual.total = r.aulas.length;
-            r.visita = await visitarAulasDoModulo(msg.tabId, r.aulas, { ...opc, cursoUrl: r.curso.url, rotulo: 'Semana' });
-            avisar('Aulas visitadas', `${r.visita.visitadas} aulas · ${r.visita.pdfs} PDFs · ${Math.round(r.visita.minutos / 6) / 10} h de vídeo`);
-          }
-          return { ...r, enviado };
-        } finally {
-          chrome.action.setBadgeText({ tabId: msg.tabId, text: '' }).catch(() => {});
-          capturaAtual = null;
+        if (msg.todas || msg.visitar) {
+          // demorado: roda solto, a janelinha só acompanha
+          rodarCaptura(msg.tabId, { todas: !!msg.todas, nomeCurso: msg.nomeCurso, visitar: !!msg.visitar, baixar: msg.baixar !== false, refazer: !!msg.refazer });
+          await dormir(300);
+          return { emAndamento: true, feitos: 0, total: 0, modulo: '' };
         }
+        const r = await noSite(msg.tabId, 'lerCronograma');
+        if (msg.nomeCurso) r.curso.nome = msg.nomeCurso;
+        if (!r.aulas.length) return { ...r, enviado: null };
+        const enviado = await api('cronograma', { json: r });
+        return { ...r, enviado };
       }
-      case 'statusCaptura': return capturaAtual ? { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo, aulasVisitadas: capturaAtual.aulasVisitadas || 0 } : { emAndamento: false };
-      case 'pararCaptura': if (capturaAtual) capturaAtual.cancelar = true; return { ok: true };
+      case 'continuarCaptura': return continuarCaptura(msg.tabId);
+      case 'descartarCaptura': await chrome.storage.local.remove('captura'); return { ok: true };
+      case 'resultadoVisto': await salvarCaptura({ visto: true }); return { ok: true };
+      case 'statusCaptura': {
+        const { captura = null } = await chrome.storage.local.get('captura');
+        return capturaAtual ? { emAndamento: true, feitos: capturaAtual.feitos, total: capturaAtual.total, modulo: capturaAtual.modulo, aulasVisitadas: capturaAtual.aulasVisitadas || 0, captura } : { emAndamento: false, captura };
+      }
+      case 'pararCaptura': return pararCaptura();
       case 'materiais': {
         const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
         if (!msg.clicar) r.aula = await api('aula?url=' + encodeURIComponent(r.aula_url) + '&titulo=' + encodeURIComponent(r.titulo)).catch(() => ({}));

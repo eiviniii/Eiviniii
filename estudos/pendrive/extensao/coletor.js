@@ -404,7 +404,9 @@
     const contadores = elementosComTexto(30).filter(([, p]) => /^\d+\s*aulas?$/i.test(p)).map(([el]) => el);
     const el = contadores[i];
     if (!el) return false;
-    (el.closest('a[href],button,[role=button],[role=link]') || el.parentElement || el).click();
+    const alvo = el.closest('a[href],button,[role=button],[role=link]') || el.parentElement || el;
+    alvo.scrollIntoView({ block: 'center' });
+    if (alvo.tagName === 'A') alvo.click(); else cliqueReal(alvo); // cartões novos do site só reagem a clique "de verdade"
     return true;
   }
 
@@ -419,7 +421,7 @@
     card.scrollIntoView({ block: 'center' });
     // nunca clica em botões dentro do card (podem ser "marcar como concluída")
     const alvo = card.closest('a[href]') || card.querySelector('a[href]') || card;
-    alvo.click();
+    if (alvo.tagName === 'A') alvo.click(); else cliqueReal(alvo);
     return true;
   }
 

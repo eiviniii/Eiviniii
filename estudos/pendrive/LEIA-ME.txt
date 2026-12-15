@@ -147,6 +147,15 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
 ----------------------------------------------------------
 12) NOVIDADES DA VERSAO 1.7 (e 1.7.1)
 ----------------------------------------------------------
+1.7.2 ......... CAPTURA DO CRONOGRAMA mais forte (layout novo do Prodez):
+                - roda sozinha em segundo plano e guarda o progresso
+                  a cada semana;
+                - nenhum passo espera para sempre: se travar, tenta de
+                  novo sozinha (na 2a vez pula a semana e avisa);
+                - botao "Parar tudo" e, depois, "Continuar de onde
+                  parou" (aulas ja abertas nao sao abertas de novo);
+                - nao fecha mais a aba do curso; se o site abrir a aula
+                  em outra aba, ela traz a aula para a aba do curso.
 1.7.1 ......... PDF da SEGUNDA ABA: quando o material abre numa aba
                 nova com o botao de baixar no canto de cima, a extensao
                 agora manda o proprio navegador baixar (igual ao botao)

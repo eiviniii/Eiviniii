@@ -101,14 +101,65 @@ ${d.materias.slice(0, 6).map((m) => `  • ${esc(m.nome)}: ${m.percentual ?? '�
 });
 
 // captura em andamento (a janelinha fecha quando você clica na página, mas a captura continua)
-async function mostrarCapturaEmAndamento(st) {
-  mostrar(`⏳ Capturando o cronograma: módulo ${Math.min(st.feitos + 1, st.total || 1)} de ${st.total || '?'}${st.modulo ? ` (${esc(st.modulo)})` : ''}.${st.aulasVisitadas ? `\n⏱ ${st.aulasVisitadas} aulas já abertas (duração + PDFs).` : ''}
-Não mexa nesta aba. Pode fechar esta janelinha: avisamos quando terminar.
-<button id="bParar">⏹ Parar captura</button>`);
+let vigiaPopup = null;
+function desenharAndamento(st) {
+  const c = st.captura || {};
+  const total = st.total || c.totalModulos || 0;
+  mostrar(`⏳ Capturando o cronograma: módulo ${Math.min((st.feitos || 0) + 1, total || 1)} de ${total || '?'}${st.modulo ? ` (${esc(st.modulo)})` : ''}.${st.aulasVisitadas ? `\n⏱ ${st.aulasVisitadas} aulas já abertas (duração + PDFs).` : ''}
+Não mexa nesta aba. Pode fechar esta janelinha: a captura continua e avisamos quando terminar.
+Se travar, o sistema tenta de novo sozinho; ou pare e continue depois.
+<button id="bParar" class="perigo">⏹ Parar tudo</button>`);
   $('#bCrono').disabled = true;
-  $('#bParar').onclick = async () => { await enviar({ tipo: 'pararCaptura' }); mostrar('Parando… o que já foi lido está salvo.'); };
+  $('#bParar').onclick = async () => {
+    clearInterval(vigiaPopup);
+    await enviar({ tipo: 'pararCaptura' });
+    const s2 = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
+    $('#bCrono').disabled = false;
+    mostrarCapturaParada(s2?.captura, 'Parado. O que já foi lido está salvo.');
+  };
 }
-enviar({ tipo: 'statusCaptura' }).then((st) => { if (st?.emAndamento) mostrarCapturaEmAndamento(st); }).catch(() => {});
+async function mostrarCapturaEmAndamento(st) {
+  desenharAndamento(st);
+  clearInterval(vigiaPopup);
+  vigiaPopup = setInterval(async () => {
+    const s2 = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
+    if (!s2) return;
+    if (s2.emAndamento) return desenharAndamento(s2);
+    clearInterval(vigiaPopup);
+    $('#bCrono').disabled = false;
+    mostrarFimCaptura(s2.captura);
+  }, 3000);
+}
+function mostrarCapturaParada(c, titulo) {
+  if (!c) return mostrar(titulo || 'Parado.');
+  const onde = c.totalModulos ? `Parou no módulo ${Math.min((c.proximo || 0) + 1, c.totalModulos)} de ${c.totalModulos}${c.modulo ? ` (${esc(c.modulo)})` : ''}.` : '';
+  mostrar(`<b class="${c.status === 'erro' ? 'erro' : ''}">${esc(titulo || (c.status === 'erro' ? '⚠️ A captura parou' : '⏸ Captura parada'))}</b>
+${onde}${c.erro ? `\nMotivo: ${esc(c.erro)}` : ''}
+${(c.relatorio || []).slice(-6).map(esc).join('\n')}
+<button id="bContinuar" class="pri">▶ Continuar de onde parou</button> <button id="bDescartar">✕ Descartar</button>`, c.status === 'erro' ? 'erro' : '');
+  $('#bContinuar').onclick = () => ocupado($('#bContinuar'), async () => {
+    mostrar('Voltando para o curso e continuando…');
+    const tab = (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+    const r = await enviar({ tipo: 'continuarCaptura', tabId: tab?.id });
+    if (r?.emAndamento) { await new Promise((ok) => setTimeout(ok, 800)); const s2 = await enviar({ tipo: 'statusCaptura' }); mostrarCapturaEmAndamento(s2.emAndamento ? s2 : { feitos: 0, total: 0, captura: s2.captura }); }
+  });
+  $('#bDescartar').onclick = async () => { await enviar({ tipo: 'descartarCaptura' }); mostrar('Ok. O que já foi salvo continua no sistema.'); };
+}
+function mostrarFimCaptura(c) {
+  if (!c) return;
+  if (c.status === 'concluida' && c.resultado) {
+    enviar({ tipo: 'resultadoVisto' }).catch(() => {});
+    return mostrar(`<b class="ok">✔ ${c.resultado.total} aulas salvas em "${esc(c.resultado.curso || '')}"</b>\n${(c.resultado.relatorio || []).map(esc).join('\n')}`);
+  }
+  if (c.status === 'parada' || c.status === 'erro' || c.status === 'rodando') mostrarCapturaParada(c);
+}
+enviar({ tipo: 'statusCaptura' }).then((st) => {
+  if (st?.emAndamento) return mostrarCapturaEmAndamento(st);
+  const c = st?.captura;
+  if (!c) return;
+  if (c.status === 'concluida' && !c.visto) return mostrarFimCaptura(c);
+  if (c.status === 'parada' || c.status === 'erro' || c.status === 'rodando') mostrarCapturaParada(c);
+}).catch(() => {});
 
 $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
   const st = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
@@ -116,7 +167,7 @@ $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
   mostrar('Lendo o cronograma… (pode levar alguns segundos por semana). Não mexa nesta aba; se a janelinha fechar, a captura continua e avisamos no fim.');
   chrome.storage.local.set({ visitarAulas: $('#visitar').checked, visitarPdf: $('#visitarPdf').checked });
   const r = await enviar({ tipo: 'cronograma', todas: $('#todas').checked, nomeCurso: $('#nomeCurso').value.trim(), visitar: $('#visitar').checked, baixar: $('#visitarPdf').checked });
-  if (r.emAndamento) return mostrarCapturaEmAndamento(r);
+  if (r.emAndamento) return mostrarCapturaEmAndamento({ ...r, captura: (await enviar({ tipo: 'statusCaptura' }).catch(() => ({})))?.captura });
   if (r.visita) r.relatorio = [`⏱ ${r.visita.visitadas} aulas abertas · ${r.visita.pdfs} PDFs · ${Math.round(r.visita.minutos / 6) / 10} h de vídeo${r.visita.falhas ? ` · ${r.visita.falhas} não abriram` : ''}`];
   if (r.jaSalvo) return mostrar(`<b class="ok">✔ ${r.total} aulas salvas em "${esc(r.curso.nome)}"</b>\n${r.relatorio.map(esc).join('\n')}`);
   if (!r.aulas.length) return mostrar('Não encontrei aulas nesta página. Abra o cronograma do curso. Se ele estiver aberto, use Ensinar → "Uma aula do cronograma".', 'erro');
