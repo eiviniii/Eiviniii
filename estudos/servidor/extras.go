@@ -520,10 +520,13 @@ const instrucaoEdital = `Você é especialista em editais de concursos públicos
 {
  "orgao": "", "banca": "", "concurso": "", "resumo": "3 a 5 frases com o essencial",
  "taxa_inscricao": "", "link_inscricao": "",
- "cargos": [{"nome":"","vagas":"","cadastro_reserva":"","vagas_pcd":"","vagas_negros":"","salario":"","requisitos":"","carga_horaria":"","local":""}],
+ "inscricao": {"periodo":"", "taxa":"", "isencao":"quem tem direito e como pedir", "como_se_inscrever":""},
+ "cargos": [{"nome":"","vagas":"","cadastro_reserva":"","vagas_pcd":"","vagas_negros":"","salario":"","requisitos":"","escolaridade":"","carga_horaria":"","local":""}],
+ "remuneracao": {"resumo":"ex.: R$ 5.000,00 de subsídio + auxílios ≈ R$ 6.200,00", "itens":[{"cargo":"","item":"subsídio, vencimento básico, gratificação, auxílio-alimentação, auxílio-fardamento, adicional etc.","valor":"","observacao":""}], "durante_curso_formacao":"bolsa/remuneração durante o curso de formação, se houver", "total_estimado":"", "observacoes":""},
+ "requisitos_gerais": ["idade, escolaridade, CNH, altura, aptidão física, nacionalidade, quitação eleitoral/militar etc."],
  "cronograma": [{"evento":"","data":"AAAA-MM-DD ou vazio","data_texto":"como está no edital","observacao":""}],
  "etapas": [{"nome":"","carater":"eliminatório/classificatório","data_texto":"","pontuacao_maxima":"","nota_minima":"","descricao":""}],
- "prova_objetiva": {"questoes_total":"","tipo":"múltipla escolha ou certo/errado","alternativas":"","duracao":"","penalidade":"ex.: uma errada anula uma certa","criterio_aprovacao":"","disciplinas":[{"nome":"","questoes":"","peso":"","pontos":""}]},
+ "prova_objetiva": {"questoes_total":"","tipo":"múltipla escolha ou certo/errado","alternativas":"","duracao":"","penalidade":"ex.: uma errada anula uma certa","criterio_aprovacao":"","disciplinas":[{"nome":"","questoes":"","peso":"","pontos":"","minimo":"nota/acertos mínimos na disciplina, se houver"}]},
  "prova_discursiva": {"existe": false, "descricao":"", "pontuacao":"", "criterio":""},
  "taf": {"existe": false, "data_texto":"", "provas":[{"nome":"","masculino":"","feminino":"","tentativas":"","observacao":""}], "observacoes":""},
  "outras_etapas": [{"nome":"","descricao":""}],
@@ -533,6 +536,8 @@ const instrucaoEdital = `Você é especialista em editais de concursos públicos
  "pontos_de_atencao": ["prazos curtos, exigências fáceis de perder, eliminações, regras de vestimenta/objetos proibidos etc."]
 }
 Use apenas o que está no edital; se algo não existir, deixe vazio. No TAF, copie os índices mínimos por sexo (e idade, se houver).
+Na remuneração, separe cada parcela (subsídio/vencimento, gratificações, auxílios, adicionais) com o valor de cada uma e o total; se os valores mudarem por cargo, classe ou fase (curso de formação), diga em qual.
+Na prova objetiva, informe por disciplina o número de questões, o peso e os pontos (questões × peso).
 Liste TODAS as datas do cronograma em ordem. No conteúdo programático, separe os tópicos de cada disciplina.`
 
 var reDataNum = regexp.MustCompile(`\b(\d{1,2})[/.](\d{1,2})[/.](\d{2,4})\b`)

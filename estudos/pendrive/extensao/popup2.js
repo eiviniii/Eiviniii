@@ -93,7 +93,7 @@ async function iniciarAjustes() {
   enviar({ tipo: 'status' }).then((st) => {
     const v = st?.versao || '?';
     $('#versaoExt').innerHTML = `Extensão ${chrome.runtime.getManifest().version} · Programa do pendrive ${esc(v)}` +
-      (parseFloat(v) < 1.6 ? ' <b class="erro">— versão antiga aberta! Rode PARAR-ESTUDOS e depois INICIAR-ESTUDOS.</b>' : ' ✔');
+      (parseFloat(v) < 1.7 ? ' <b class="erro">— versão antiga aberta! Rode PARAR-ESTUDOS e depois INICIAR-ESTUDOS.</b>' : ' ✔');
   }).catch(() => {});
   $('#servidor').value = (await chrome.storage.local.get('servidor')).servidor || '';
   $('#salvarOp').onclick = async () => { await chrome.storage.local.set({ servidor: $('#servidor').value.trim().replace(/\/$/, '') }); $('#opMsg').textContent = 'Salvo ✔'; };

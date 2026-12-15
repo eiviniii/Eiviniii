@@ -57,6 +57,7 @@ func main() {
 	}
 	defer db.Close()
 	go refazAnalisesLocais()
+	go trabalharResumos()
 
 	mux := http.NewServeMux()
 	registrarRotas(mux)
@@ -186,7 +187,7 @@ const assinatura = "estudos-pendrive"
 
 var portaAtual int
 
-const versaoAtual = "1.6.1"
+const versaoAtual = "1.7"
 
 // ehNossoServidor: a porta responde e é este sistema (e não outro programa)? Devolve também a versão dele.
 func ehNossoServidor(porta int) (bool, string) {

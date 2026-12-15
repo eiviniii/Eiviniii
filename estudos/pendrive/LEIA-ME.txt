@@ -145,6 +145,42 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
+12) NOVIDADES DA VERSAO 1.7
+----------------------------------------------------------
+EDITAL EM PDF . Na pagina do edital, botao "Baixar resumo em PDF".
+                Abre uma pagina pronta para folha A4 com: numeros
+                principais, inscricao (periodo, taxa, isencao),
+                remuneracao destrinchada (subsidio, auxilios, total, curso
+                de formacao), vagas, requisitos, cronograma, etapas, prova
+                objetiva (questoes, peso, pontos e % de cada materia), TAF
+                com indices por sexo, IMAGENS DO TAF tiradas do proprio
+                edital, conteudo programatico com caixinhas, desempate e
+                documentos. Clique em "Salvar em PDF" e escolha
+                Destino: "Salvar como PDF". Em "O que entra no PDF" da
+                para tirar secoes; cada imagem do TAF tem um "tirar".
+                Editais ja analisados: clique em "Analisar de novo" para
+                a IA separar o salario em parcelas e os requisitos.
+RESUMOS ....... Nova aba "Resumos" (menu Estudar):
+                1) Suba MODELOS do jeito que voce gosta de estudar (PDF
+                   ou print) e escreva como gosta. "Ler meus modelos"
+                   monta um guia de estilo (pode editar).
+                2) Escolha a IA: Gemini (gratis) ou Claude (mais
+                   completo, pago: chave da Anthropic em
+                   console.anthropic.com -> API Keys, com creditos; o
+                   custo de cada resumo aparece na lista).
+                3) Escolha um PDF (do Prodez ou seu) e clique em "Gerar
+                   resumo". Tambem ha o botao (estrelinha) nas listas de
+                   arquivos das Materias e de Meus materiais.
+                O resumo fica pronto em alguns minutos; "Abrir" mostra na
+                tela e "PDF" salva. "Refazer" aceita um pedido de ajuste
+                (ex.: mais tabelas). Opcao de resumir sozinho os PDFs
+                novos que chegarem do Prodez.
+EXTENSAO ...... Corrigido "Nenhum arquivo encontrado" quando o quadro
+                "Materiais complementares" vem fechado: a extensao abre
+                o quadro sozinha e nao confunde mais a aba QUESTOES do
+                video com a lista de exercicios. Atualize a extensao em
+                chrome://extensions (botao de recarregar).
+
 11) NOVIDADES DA VERSAO 1.6 (EXTENSAO)
 ----------------------------------------------------------
 ATUALIZAR ..... Depois de copiar, va em chrome://extensions (ou

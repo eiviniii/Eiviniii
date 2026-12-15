@@ -59,6 +59,7 @@ func registrarRotas(m *http.ServeMux) {
 	registrarNovidades(m)
 	registrarV15(m)
 	registrarGoogle(m)
+	registrarResumos(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -501,6 +502,9 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := res.LastInsertId()
 	db.Exec(`INSERT INTO arquivos_fts(rowid,nome,materia,texto) VALUES(?,?,?,?)`, id, base+ext, materia, texto)
+	if strings.EqualFold(ext, ".pdf") {
+		resumoAutomatico(id, tipo, origem)
+	}
 	nq := 0
 	if tipo == "Exercícios" && texto != "" {
 		nq, _ = extrairDoArquivo(id, false) // já monta as questões para o banco de questões

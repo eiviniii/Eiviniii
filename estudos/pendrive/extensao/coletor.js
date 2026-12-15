@@ -500,13 +500,48 @@
   function areaMateriais() {
     for (const [el, p] of elementosComTexto(80)) {
       if (/materia(l|is)\s*(complementar(es)?|de\s*apoio|da\s*aula)|anexos?$|downloads?$|arquivos?\s*(da\s*aula)?$/i.test(p)) {
+        // sobe até o quadro dos materiais, sem chegar ao resto da aula (título, abas do vídeo, player)
         let c = el;
-        for (let i = 0; i < 5 && c.parentElement; i++) { c = c.parentElement; if (linhas(c).length >= 2) break; }
+        for (let i = 0; i < 5 && c.parentElement; i++) {
+          const pai = c.parentElement;
+          if (pai === document.body || pai.querySelector('h1,video,iframe') || /aula\s*em\s*v[ií]deo|anota[cç][oõ]es/i.test(txt(pai))) break;
+          c = pai;
+          if (linhas(c).length >= 2) break;
+        }
         return c;
       }
     }
     return null;
   }
+
+  // título "Materiais complementares" e os elementos em volta que podem abrir/fechar a sanfona (do mais provável ao menos)
+  function cabecalhosMateriais() {
+    const tit = elementosComTexto(60).filter(([, p]) => /^materia(l|is)\s*(complementar(es)?|de\s*apoio|da\s*aula)$/i.test(p)).map(([el]) => el);
+    const out = [];
+    for (const t of tit) {
+      const clic = t.closest('button,[role=button],summary,[aria-expanded],[aria-controls],[data-state]');
+      if (clic) out.push(clic);
+      // ícone de seta (svg) ao lado do título
+      const linha = t.parentElement;
+      linha?.querySelectorAll('svg,button,[role=button]').forEach((x) => out.push(x.closest('button,[role=button]') || x));
+      for (let e = t, i = 0; e && i < 3; e = e.parentElement, i++) out.push(e);
+    }
+    return [...new Set(out)].filter((e) => e && e !== document.body);
+  }
+
+  // clique "de verdade" (alguns sites só reagem a pointerdown/mousedown, não ao .click())
+  function cliqueReal(el) {
+    const r = el.getBoundingClientRect();
+    const o = { bubbles: true, cancelable: true, view: window, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+    try { el.dispatchEvent(new PointerEvent('pointerdown', { ...o, pointerType: 'mouse', isPrimary: true })); } catch {}
+    el.dispatchEvent(new MouseEvent('mousedown', o));
+    try { el.dispatchEvent(new PointerEvent('pointerup', { ...o, pointerType: 'mouse', isPrimary: true })); } catch {}
+    el.dispatchEvent(new MouseEvent('mouseup', o));
+    if (typeof el.click === 'function') el.click(); else el.dispatchEvent(new MouseEvent('click', o)); // <svg> não tem .click()
+  }
+
+  // abas em cima do vídeo: não são arquivos (QUESTÕES leva ao banco de questões do site)
+  const ABAS_DA_AULA = /^(aula\s*em\s*v[ií]deo|quest[õo]es|v[ií]deo)$/i;
 
   // botões que abrem o arquivo num visualizador (Prodez: "Apresentação", "Exercícios" e a aba "MAPA MENTAL")
   function gatilhosMateriais(area) {
@@ -517,7 +552,7 @@
       if (vistos.has(alvo)) return; vistos.add(alvo); out.push({ el: alvo, tipo, nome });
     };
     if (area) for (const [el, p] of elementosComTexto(80)) {
-      if (area.contains(el) && !/materia(l|is)\s*complementar/i.test(p) && tipoMaterial(p)) add(el, tipoMaterial(p), p);
+      if (area.contains(el) && !/materia(l|is)\s*complementar/i.test(p) && !ABAS_DA_AULA.test(p) && tipoMaterial(p)) add(el, tipoMaterial(p), p);
     }
     for (const [el, p] of elementosComTexto(30)) if (/^mapas?\s*menta(l|is)$/i.test(p) && !(area && area.contains(el))) add(el, 'Mapa mental', 'Mapa mental');
     return out;
@@ -556,9 +591,19 @@
     if (opc.clicar) {
       let gats = gatilhosMateriais(area);
       // "Materiais complementares" fechado (sanfona): abre para aparecerem Apresentação / Exercícios
-      if (area && !gats.some((g) => g.tipo !== 'Mapa mental')) {
-        const cab = [...area.querySelectorAll('button,[role=button],summary,[aria-expanded],h2,h3,h4,div')].find((e) => /materia(l|is)\s*complementar/i.test(txt(e)) && txt(e).length < 60);
-        if (cab) { cab.click(); await espera(900); area = areaMateriais(); gats = gatilhosMateriais(area); lerLinks(area).forEach((x) => { if (!itens.some((y) => y.url === x.url)) itens.push(x); }); }
+      if (!gats.some((g) => g.tipo !== 'Mapa mental')) {
+        // tenta o próprio título e depois quem está em volta dele (cabeçalho, botão da sanfona), até aparecerem os itens
+        for (const alvo of cabecalhosMateriais()) {
+          if (alvo.getAttribute('aria-expanded') === 'true') continue;
+          cliqueReal(alvo);
+          for (let t = 0; t < 5; t++) {
+            await espera(400);
+            area = areaMateriais(); gats = gatilhosMateriais(area);
+            if (gats.some((g) => g.tipo !== 'Mapa mental')) break;
+          }
+          if (gats.some((g) => g.tipo !== 'Mapa mental')) break;
+        }
+        lerLinks(area).forEach((x) => { if (!itens.some((y) => y.url === x.url)) itens.push(x); });
       }
       for (const [k, g] of gats.entries()) {
         performance.setResourceTimingBufferSize?.(5000);
@@ -568,7 +613,7 @@
         const antesViz = new Set(urlsNoVisualizador());
         const t0 = Date.now();
         document.documentElement.dataset.estudosCaptura = '1';
-        g.el.click();
+        cliqueReal(g.el);
         let achadas = [];
         let bytes = false;
         for (let t = 0; t < 20 && !achadas.length && !bytes; t++) {

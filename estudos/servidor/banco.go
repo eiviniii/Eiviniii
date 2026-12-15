@@ -154,7 +154,7 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 			return nil, err
 		}
 	}
-	if _, err := d.Exec(esquemaV15 + esquemaGoogle); err != nil {
+	if _, err := d.Exec(esquemaV15 + esquemaGoogle + esquemaResumos); err != nil {
 		return nil, err
 	}
 	return d, nil

@@ -102,9 +102,15 @@ func cortar(s string, n int) string {
 }
 
 type parteIA struct {
-	Text    string `json:"text"`
+	Text       string      `json:"text,omitempty"`
+	InlineData *dadoInline `json:"inline_data,omitempty"` // PDF/imagem enviados junto (resumos)
 	Thought bool   `json:"thought,omitempty"` // modelos novos podem mandar o "raciocínio" separado
 }
+type dadoInline struct {
+	MimeType string `json:"mime_type"`
+	Data     string `json:"data"` // base64
+}
+
 type conteudoIA struct {
 	Role  string    `json:"role"`
 	Parts []parteIA `json:"parts"`
@@ -234,6 +240,15 @@ func trocarModelo(cod int, msg string) bool {
 // Se o modelo escolhido tiver sido aposentado (ex.: "is no longer available"), tenta o próximo
 // e passa a usar sozinho o que funcionou.
 func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time.Duration) (string, error) {
+	var cfg map[string]any
+	if comoJSON {
+		cfg = map[string]any{"responseMimeType": "application/json", "temperature": 0.1}
+	}
+	return chamarGeminiCfg(sistema, conts, cfg, limite)
+}
+
+// chamarGeminiCfg: igual a chamarGemini, com o generationConfig escolhido por quem chama.
+func chamarGeminiCfg(sistema string, conts []conteudoIA, cfg map[string]any, limite time.Duration) (string, error) {
 	chave := getConfig("gemini_chave")
 	if chave == "" {
 		return "", fmt.Errorf("configure sua chave gratuita do Gemini em Configurações")
@@ -257,7 +272,7 @@ func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time
 			time.Sleep(5 * time.Second)
 		}
 		for i, modelo := range modelos {
-			texto, cod, err := chamarModelo(chave, modelo, sistema, conts, comoJSON, limite)
+			texto, cod, err := chamarModelo(chave, modelo, sistema, conts, cfg, limite)
 			if err == nil {
 				if aposentado && modelo != getConfig("gemini_modelo") && getConfig("gemini_modelo") != "auto" {
 					setConfig("gemini_modelo", modelo) // corrige a configuração para o modelo que funciona
@@ -279,13 +294,13 @@ func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time
 	return "", ultimo
 }
 
-func chamarModelo(chave, modelo, sistema string, conts []conteudoIA, comoJSON bool, limite time.Duration) (string, int, error) {
+func chamarModelo(chave, modelo, sistema string, conts []conteudoIA, cfg map[string]any, limite time.Duration) (string, int, error) {
 	corpoMap := map[string]any{
 		"systemInstruction": map[string]any{"parts": []parteIA{{Text: sistema}}},
 		"contents":          conts,
 	}
-	if comoJSON {
-		corpoMap["generationConfig"] = map[string]any{"responseMimeType": "application/json", "temperature": 0.1}
+	if cfg != nil {
+		corpoMap["generationConfig"] = cfg
 	}
 	corpo, _ := json.Marshal(corpoMap)
 	endpoint := geminiBase + "/models/" + url.PathEscape(modelo) + ":generateContent"

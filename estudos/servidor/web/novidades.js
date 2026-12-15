@@ -69,7 +69,7 @@ function desenharProgressoConteudo(id) {
 async function editalDetalhe(id) {
   const e = await api('editais/' + id);
   const a = e.analise;
-  const botoes = `<span class="linha" style="flex:none"><a class="btn" href="${url(e.caminho)}" target="_blank">📄 PDF</a>
+  const botoes = `<span class="linha" style="flex:none"><a class="btn pri" href="/edital-pdf.html?id=${e.id}" target="_blank" title="Resumo completo do edital, formatado para salvar em PDF ou imprimir">📥 Baixar resumo em PDF</a><a class="btn" href="${url(e.caminho)}" target="_blank">📄 Edital original</a>
     <button class="btn" onclick="reanalisar(${e.id}, this)">🤖 ${a ? 'Analisar de novo' : 'Analisar com IA'}</button>
     <button class="btn perigo" onclick="apagarEdital(${e.id})">🗑️</button></span>`;
   if (!a) {
@@ -159,6 +159,7 @@ async function editalDetalhe(id) {
       <div class="ed-regras">${[c.vagas_pcd && `♿ PcD: ${esc(c.vagas_pcd)}`, c.vagas_negros && `✊🏾 Negros: ${esc(c.vagas_negros)}`, c.cadastro_reserva && `📋 CR: ${esc(c.cadastro_reserva)}`,
         c.carga_horaria && `🕐 ${esc(c.carga_horaria)}`, c.local && `📍 ${esc(c.local)}`, c.requisitos && `🎓 ${esc(c.requisitos)}`].filter(Boolean).map((t) => `<span>${t}</span>`).join('')}</div></div>`; }).join('')}</div>` : ''}
 
+  ${remuneracaoHTML(a)}
   ${taf.existe || (taf.provas || []).length ? `<div class="card"><h2>🏃 Teste físico (TAF) ${taf.data_texto ? `<span class="tag">${esc(taf.data_texto)}</span>` : ''}</h2>
     <div class="taf">${(taf.provas || []).map((p) => `<div class="taf-item"><div class="taf-ic">${iconeTAF(p.nome)}</div><b>${esc(p.nome)}</b>
       <div class="taf-sexo"><span class="m">♂ ${esc(p.masculino || '—')}</span><span class="f">♀ ${esc(p.feminino || '—')}</span></div>
@@ -181,6 +182,25 @@ async function editalDetalhe(id) {
   ${a.resumo ? `<details class="card"><summary><b>📄 Resumo completo</b></summary><p>${esc(a.resumo)}</p></details>` : ''}
   <details class="card"><summary><b>🔎 Todas as datas que aparecem no texto</b></summary>${datasHTML(e.datas)}</details>`;
   desenharProgressoConteudo(id);
+}
+
+// salário destrinchado, requisitos e inscrição (campos que a IA preenche a partir da versão 1.7)
+function remuneracaoHTML(a) {
+  const r = a.remuneracao || {}, itens = (r.itens || []).filter((x) => x.item || x.valor);
+  const req = (a.requisitos_gerais || []).filter(Boolean), ins = a.inscricao || {};
+  let h = '';
+  if (itens.length || r.resumo || r.total_estimado) {
+    const porCargo = {};
+    itens.forEach((x) => (porCargo[x.cargo || ''] ??= []).push(x));
+    h += `<div class="card"><h2>💰 Remuneração destrinchada</h2>${r.resumo ? `<p class="rem-resumo">${esc(r.resumo)}</p>` : ''}
+      ${Object.entries(porCargo).map(([cargo, l]) => `${cargo ? `<h3>👮 ${esc(cargo)}</h3>` : ''}<table class="tabela rem"><tbody>${l.map((x) => `<tr><td>${esc(x.item)}${x.observacao ? `<div class="dica">${esc(x.observacao)}</div>` : ''}</td><td class="num"><b>${esc(x.valor || '—')}</b></td></tr>`).join('')}</tbody></table>`).join('')}
+      <div class="ed-regras">${[r.total_estimado && `🧮 Total: <b>${esc(r.total_estimado)}</b>`, r.durante_curso_formacao && `🎓 No curso de formação: ${esc(r.durante_curso_formacao)}`, r.observacoes && `ℹ️ ${esc(r.observacoes)}`].filter(Boolean).map((t) => `<span>${t}</span>`).join('')}</div></div>`;
+  }
+  if (req.length || ins.periodo || ins.isencao) {
+    h += `<div class="duas">${req.length ? `<div class="card"><h2>🎓 Requisitos</h2><ul class="lista-check">${req.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+      ${ins.periodo || ins.isencao || ins.taxa ? `<div class="card"><h2>📝 Inscrição</h2><div class="ed-regras" style="flex-direction:column;align-items:flex-start">${[ins.periodo && `📅 ${esc(ins.periodo)}`, (ins.taxa || a.taxa_inscricao) && `🧾 Taxa: ${esc(ins.taxa || a.taxa_inscricao)}`, ins.isencao && `🆓 Isenção: ${esc(ins.isencao)}`, ins.como_se_inscrever && `🔗 ${esc(ins.como_se_inscrever)}`].filter(Boolean).map((t) => `<span>${t}</span>`).join('')}</div></div>` : ''}</div>`;
+  }
+  return h;
 }
 
 async function destrincharIA(id) {

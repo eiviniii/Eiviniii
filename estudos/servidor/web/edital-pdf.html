@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Resumo do edital</title>
+<style>
+@page { size: A4; margin: 12mm 12mm 14mm; }
+* { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+:root { --pri: #4c6ef5; --pri2: #7950f2; --verde: #12b886; --laranja: #f76707; --verm: #e03131; --texto: #1d2433; --suave: #667085; --borda: #e4e7ee; --fundo: #f6f7fb; }
+html { background: #e9ecf3; }
+body { margin: 0; font: 13px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; color: var(--texto); }
+.folha { width: 210mm; max-width: 100%; margin: 18px auto 40px; background: #fff; padding: 14mm 13mm; box-shadow: 0 6px 30px #0002; border-radius: 6px; }
+h1 { font-size: 25px; line-height: 1.2; margin: 6px 0 8px; }
+h2 { font-size: 16px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; color: #1e2a5a; }
+h2 .n { background: linear-gradient(135deg, var(--pri), var(--pri2)); color: #fff; width: 24px; height: 24px; border-radius: 7px; display: inline-grid; place-items: center; font-size: 12px; flex: none; }
+h3 { font-size: 13.5px; margin: 12px 0 6px; color: #3b4a7a; }
+.capa { background: linear-gradient(135deg, #1e2a78, #4c6ef5 55%, #7950f2); color: #fff; border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; position: relative; overflow: hidden; }
+.capa:after { content: '📜'; position: absolute; right: 14px; top: 6px; font-size: 70px; opacity: .18; }
+.capa small { text-transform: uppercase; letter-spacing: .12em; opacity: .85; font-size: 10.5px; font-weight: 700; }
+.capa p { margin: 0; opacity: .95; max-width: 92%; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.chips span { background: #ffffff26; border: 1px solid #ffffff40; padding: 2px 10px; border-radius: 99px; font-size: 12px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 0 0 14px; }
+.kpi { border: 1px solid var(--borda); border-radius: 11px; padding: 8px 10px; background: var(--fundo); break-inside: avoid; }
+.kpi i { font-style: normal; font-size: 17px; }
+.kpi b { display: block; font-size: 15.5px; line-height: 1.25; }
+.kpi span { color: var(--suave); font-size: 11.5px; }
+.kpi.verde { background: #e6fcf5; border-color: #96f2d7; } .kpi.verde b { color: #087f5b; }
+.kpi.roxo { background: #f3f0ff; border-color: #d0bfff; }
+.kpi.laranja { background: #fff4e6; border-color: #ffd8a8; }
+.sec { border: 1px solid var(--borda); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; break-inside: avoid; }
+.sec.longa { break-inside: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th { background: #eef1fb; color: #2b3a6b; text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .03em; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--borda); vertical-align: top; }
+tr { break-inside: avoid; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tfoot td { font-weight: 700; background: #f8f9fd; }
+.valor { color: #087f5b; font-weight: 700; white-space: nowrap; }
+.dica { color: var(--suave); font-size: 11.5px; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 600; background: #edf2ff; color: #364fc7; }
+.tag.elim { background: #fff5f5; color: #c92a2a; }
+.regras { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.regras span { background: var(--fundo); border: 1px solid var(--borda); border-radius: 8px; padding: 3px 9px; font-size: 12px; }
+.barra { height: 7px; background: #edf0f7; border-radius: 9px; overflow: hidden; margin-top: 3px; min-width: 60px; }
+.barra div { height: 100%; border-radius: 9px; }
+.passou td { color: #98a2b3; } .passou td:first-child:after { content: ' ✔'; }
+.proximo td { background: #fff9db; font-weight: 600; }
+.destaque { background: linear-gradient(90deg, #e6fcf5, #fff); border: 1px solid #96f2d7; border-radius: 10px; padding: 8px 12px; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.atencao { background: #fff8f0; border-color: #ffd8a8; }
+.atencao li { margin-bottom: 4px; }
+.disc { border: 1px solid var(--borda); border-left: 5px solid var(--cor, var(--pri)); border-radius: 9px; padding: 8px 12px; margin-bottom: 8px; break-inside: avoid; }
+.disc.longa { break-inside: auto; }
+.disc b.t { color: var(--cor); font-size: 13.5px; }
+.topicos { margin: 6px 0 0; padding: 0; list-style: none; columns: 2; column-gap: 18px; }
+.topicos li { break-inside: avoid; padding: 1px 0 1px 20px; position: relative; font-size: 12px; }
+.topicos li:before { content: '☐'; position: absolute; left: 0; color: var(--suave); }
+.topicos li.ok:before { content: '☑'; color: var(--verde); }
+.topicos.uma { columns: 1; }
+.taf-img + .taf-img { break-before: page; }
+.taf-img { margin: 10px 0; text-align: center; break-inside: avoid; position: relative; }
+.taf-img img { max-width: 100%; max-height: 228mm; border: 1px solid var(--borda); border-radius: 6px; }
+.taf-img figcaption { font-size: 11px; color: var(--suave); }
+.taf-img button { position: absolute; top: 6px; right: 6px; }
+.quebra { break-before: page; }
+.rodape { text-align: center; color: var(--suave); font-size: 11px; margin-top: 16px; }
+/* barra de ferramentas (some na impressão) */
+#ferramentas { position: sticky; top: 0; z-index: 9; background: #1e1b4b; color: #fff; padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; box-shadow: 0 2px 10px #0004; }
+#ferramentas .titulo { font-weight: 700; }
+#ferramentas label { font-size: 12.5px; display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+#ferramentas details { font-size: 12.5px; }
+#ferramentas details div { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 6px; max-width: 760px; }
+button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 7px 14px; }
+.btn-pdf { background: #22c55e; color: #fff; font-weight: 700; }
+.btn-claro { background: #ffffff22; color: #fff; }
+.btn-mini { background: #fff; border: 1px solid var(--borda); padding: 3px 8px; font-size: 11px; }
+#status { font-size: 12px; opacity: .9; }
+.oculto { display: none !important; }
+@media print {
+  html { background: #fff; }
+  #ferramentas, .so-tela { display: none !important; }
+  .folha { margin: 0; padding: 0; box-shadow: none; width: auto; border-radius: 0; }
+}
+</style>
+</head>
+<body>
+<div id="ferramentas">
+  <span class="titulo">📥 Resumo do edital em PDF</span>
+  <button class="btn-pdf" id="bImprimir">🖨️ Salvar em PDF</button>
+  <span id="status"></span>
+  <details><summary>⚙️ O que entra no PDF</summary><div id="secoes"></div></details>
+  <button class="btn-claro" onclick="window.close()">✕ Fechar</button>
+</div>
+<div class="folha" id="folha"><p>Carregando…</p></div>
+<script type="module" src="edital-pdf.mjs?v=1.7"></script>
+</body>
+</html>

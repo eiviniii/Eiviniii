@@ -243,7 +243,7 @@ function listaArquivos(arqs, mostrarMateria = false) {
     ${mostrarMateria ? `<td>${esc(f.materia)}</td>` : ''}<td><span class="tag t-${esc((f.tipo || "").split(" ")[0])}">${esc(f.tipo)}</span></td>
     <td class="dica">${f.semana ? 'S' + f.semana + ' ' : ''}${esc(f.aula || '')}</td><td class="dica">${fmtData(f.criado_em)}</td>
     <td style="white-space:nowrap"><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a>
-    <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button></td></tr>`).join('')}</table>`;
+    <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button>${/\.pdf$/i.test(f.caminho || '') ? `<button class="btn peq" title="Fazer um resumo deste PDF no meu estilo" onclick="resumirArquivo(${f.id}, this)">✨</button>` : ''}</td></tr>`).join('')}</table>`;
 }
 
 async function marcar(id, estudada, cursoId) {
@@ -778,7 +778,7 @@ rotas.meus = async () => {
         ${(f.tags || '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => `<span class="tag">#${esc(t)}</span>`).join('')}<div class="dica">${fmtTam(f.tamanho)}</div></td>
         <td>${esc(f.materia)}</td><td><span class="tag t-${esc((f.tipo || '').split(' ')[0])}">${esc(f.tipo)}</span></td><td class="dica">${fmtData(f.criado_em)}</td>
         <td style="white-space:nowrap"><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a>
-        <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button>
+        <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button>${/\.pdf$/i.test(f.caminho || '') ? `<button class="btn peq" title="Fazer um resumo deste PDF no meu estilo" onclick="resumirArquivo(${f.id}, this)">✨</button>` : ''}
         <button class="btn peq" title="Editar" onclick='editarArquivo(${esc(JSON.stringify({ id: f.id, nome: f.nome, materia: f.materia, tipo: f.tipo, tags: f.tags || '' }))})'>✏️</button>
         <button class="btn peq perigo" title="Apagar" onclick="apagarArquivo(${f.id})">🗑️</button></td></tr>`).join('')}</table>`
       : `<div class="vazio">${arqs.length ? 'Nada com esse filtro.' : 'Nenhum material seu ainda. Arraste seus arquivos aí em cima.'}</div>`;
