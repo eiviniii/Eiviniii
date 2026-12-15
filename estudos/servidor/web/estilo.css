@@ -246,3 +246,17 @@ table.rem td.num{text-align:right;white-space:nowrap;color:#16a34a}
 .res-item:last-child{border-bottom:0}.res-ic{font-size:1.5rem;width:34px;text-align:center}
 .res-item.gerando .res-ic{animation:girar 2s linear infinite}
 @media (max-width:700px){.ia-opcoes{grid-template-columns:1fr}}
+
+/* v1.7: calendário com o planejado */
+.cal .d{flex-direction:column;gap:2px;padding:3px;overflow:hidden;aspect-ratio:auto;min-height:62px;justify-content:flex-start}
+.cal .d .cal-n{font-weight:600}
+.cal .d .cal-ev{display:flex;flex-direction:column;align-items:stretch;gap:1px;font-size:10px;line-height:1.2;width:100%;text-align:center}
+.cal .d .cal-ev i{font-style:normal;background:var(--pri);color:#fff;border-radius:3px;padding:0 2px;max-width:100%;overflow:hidden;white-space:nowrap}
+.cal .d.ev-edital{border-color:#f59f00}
+.cal .d.sel{border-color:var(--pri)}
+.cal-dia{border-radius:10px;padding:8px 12px;margin:8px 0}
+.cal-dia h3{margin:0 0 4px}.cal-dia ul{margin:4px 0;padding-left:18px}
+.cal-dia.edital{background:#fff4e6;border:1px solid #ffd8a8;color:#5c3c00}
+.cal-dia.plano{background:color-mix(in srgb,var(--pri) 8%,transparent);border:1px solid var(--borda)}
+.cal-dia.revisao{background:color-mix(in srgb,#12b886 10%,transparent);border:1px solid var(--borda)}
+.cal-google{border-left:4px solid var(--pri)}

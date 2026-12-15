@@ -191,29 +191,63 @@ async function colherArquivos(tabId, desde = 0, ate = Infinity) {
 async function blobDeDataUrl(d) { return (await fetch(d)).blob(); }
 
 // abre um link (visualizador do site) numa aba escondida, espera carregar e pega o arquivo de lá
-async function colherDeAba(url, espera = 9000) {
+async function colherDeAba(url, espera = 9000, origemTab = null) {
   const tab = await chrome.tabs.create({ url, active: false });
-  try {
-    const fim = Date.now() + espera;
-    let achados = [];
-    while (Date.now() < fim) {
-      await dormir(900);
-      const t = await chrome.tabs.get(tab.id).catch(() => null);
-      if (!t) break;
-      // a própria aba é o PDF (visualizador do navegador)
-      if (/\.pdf(\?|#|$)/i.test(t.url || '')) { try { return [{ ...(await baixar(null, t.url)), viaUrl: t.url }]; } catch {} }
-      await instalarEspiao(tab.id);
-      achados = await colherArquivos(tab.id);
-      if (achados.length) break;
-      const urls = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, func: () =>
-        [...document.querySelectorAll('iframe[src],embed[src],object[data],a[download][href]')].map((e) => e.src || e.data || e.href).filter((u) => u && !/^javascript:/.test(u)),
-      }).then((r) => r.flatMap((x) => x.result || [])).catch(() => []);
-      for (const u of urls) {
-        try { const a = await baixar(tab.id, u); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: u }]; } catch {}
+  try { return await colherNaAba(tab.id, espera, origemTab); }
+  finally { chrome.tabs.remove(tab.id).catch(() => {}); }
+}
+
+// lê o arquivo de uma aba de visualizador (a que o site abriu ou uma que nós abrimos):
+// 1) a aba é o próprio PDF (https ou blob:)  2) bytes que a página baixou  3) iframe/embed/link de download
+// 4) o botão "Baixar"/"Download" lá em cima: se for link, baixa o link; se for botão, clica e pega o que a página baixar
+async function colherNaAba(tabId, espera = 9000, origemTab = null) {
+  const fim = Date.now() + espera;
+  let achados = [], clicouBaixar = false, tentouDireto = '';
+  while (Date.now() < fim) {
+    await dormir(900);
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t) break;
+    const u = t.url || t.pendingUrl || '';
+    if (!u || u === 'about:blank') continue;
+    // PDF aberto direto na aba como blob: (criado pela página da aula) — lê pela página que o criou
+    if (/^blob:/.test(u)) {
+      for (const origem of [origemTab, tabId].filter(Boolean)) {
+        try {
+          const d = await noSite(origem, 'baixarAqui', u);
+          if (d && !/text\/html/i.test(d.tipo)) return [{ blob: await blobDeDataUrl(d.dataUrl), tipo: d.tipo || 'application/pdf', disp: '', final: u, viaUrl: u }];
+        } catch {}
       }
+      continue;
     }
-    return Promise.all(achados.map(async (x) => ({ blob: await blobDeDataUrl(x.dataUrl), tipo: x.tipo, disp: x.nome ? `attachment; filename="${x.nome}"` : '', final: x.url })));
-  } finally { chrome.tabs.remove(tab.id).catch(() => {}); }
+    // a aba é o arquivo (visualizador de PDF do navegador), mesmo sem ".pdf" no endereço
+    if (/^https?:/.test(u) && tentouDireto !== u && t.status === 'complete') {
+      tentouDireto = u;
+      try { const a = await baixar(origemTab, u); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: u }]; } catch {}
+    }
+    await instalarEspiao(tabId).catch(() => {});
+    achados = await colherArquivos(tabId).catch(() => []);
+    if (achados.length) break;
+    const vistos = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => {
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const urls = [...document.querySelectorAll('iframe[src],embed[src],object[data],a[download][href]')].map((e) => e.src || e.data || e.href).filter((x) => x && !/^javascript:/.test(x));
+      const rot = (e) => [e.innerText, e.getAttribute('aria-label'), e.title, e.getAttribute('download') !== null ? 'download' : ''].join(' ');
+      const botoes = [...document.querySelectorAll('a,button,[role=button]')].filter((e) => vis(e) && /baixar|download|fazer\s+download/i.test(rot(e)));
+      return { urls, links: botoes.filter((b) => b.tagName === 'A' && b.href && !/^javascript:|#$/.test(b.href)).map((b) => b.href), botoes: botoes.length };
+    } }).then((r) => r.map((x) => x.result || {})).catch(() => []);
+    const urls = [...new Set(vistos.flatMap((v) => [...(v.links || []), ...(v.urls || [])]))];
+    for (const x of urls) {
+      try { const a = await baixar(tabId, x); if (!/text\/html/i.test(a.tipo)) return [{ ...a, viaUrl: x }]; } catch {}
+    }
+    if (!clicouBaixar && vistos.some((v) => v.botoes)) {
+      clicouBaixar = true; // clica uma vez no botão de baixar; o espião pega os bytes (e o download real vai para o pendrive)
+      await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => {
+        const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const b = [...document.querySelectorAll('a,button,[role=button]')].find((e) => vis(e) && /baixar|download/i.test([e.innerText, e.getAttribute('aria-label'), e.title].join(' ')));
+        b?.click();
+      } }).catch(() => {});
+    }
+  }
+  return Promise.all(achados.map(async (x) => ({ blob: await blobDeDataUrl(x.dataUrl), tipo: x.tipo, disp: x.nome ? `attachment; filename="${x.nome}"` : '', final: x.url })));
 }
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -440,13 +474,14 @@ async function lerAulaAtual(tabId) {
     capturas.push({ dataUrl: x.dataUrl, tipoMime: x.tipo, url: x.url, nomeArq: x.nome, tipo: j?.tipo || tipoPorNome(x.nome || x.url), janela: j?.k ?? -1 });
   }
   // 2) abas que o site abriu (visualizador em outra aba)
+  // lê o arquivo na PRÓPRIA aba que o site abriu (ela já tem a sessão e o endereço certo, inclusive blob:) e depois fecha
   for (const a of abasNovas) {
     const t = await chrome.tabs.get(a.id).catch(() => null);
     if (!t) continue;
-    const url = t.pendingUrl || t.url;
+    const url = t.url || t.pendingUrl || '';
+    const arqs = await colherNaAba(a.id, 12000, tabId).catch(() => []);
     chrome.tabs.remove(a.id).catch(() => {});
-    if (!url || !/^https?:/.test(url)) continue;
-    const arqs = await colherDeAba(url).catch(() => []);
+    chrome.tabs.update(tabId, { active: true }).catch(() => {});
     const j = janelaDe(a.t);
     for (const x of arqs) {
       const dataUrl = await new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(x.blob); });

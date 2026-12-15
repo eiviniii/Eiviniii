@@ -180,6 +180,19 @@ EXTENSAO ...... Corrigido "Nenhum arquivo encontrado" quando o quadro
                 o quadro sozinha e nao confunde mais a aba QUESTOES do
                 video com a lista de exercicios. Atualize a extensao em
                 chrome://extensions (botao de recarregar).
+                Tambem baixa os PDFs que abrem numa SEGUNDA ABA (com o
+                botao Baixar la em cima): a extensao le a aba nova ali
+                mesmo, pega o arquivo e fecha.
+CALENDARIO .... O menu "Calendario" agora mostra em cada dia as
+                MATERIAS planejadas, as datas do edital (inscricao,
+                prova, TAF) e as revisoes. Clique no dia para ver tudo.
+GOOGLE/SAMSUNG  No Calendario ha o quadro "Levar para o Google Agenda
+                / Samsung / celular": "Exportar tudo (.ics)" baixa um arquivo
+                com aulas, revisoes e datas do edital (abra no celular
+                ou importe em calendar.google.com > Configuracoes >
+                Importar). "Ligar Google Agenda automatico" envia tudo
+                sozinho. O Samsung Calendar mostra os eventos se a
+                conta Google estiver ligada nele.
 
 11) NOVIDADES DA VERSAO 1.6 (EXTENSAO)
 ----------------------------------------------------------
