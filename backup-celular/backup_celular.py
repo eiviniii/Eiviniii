@@ -16,10 +16,14 @@ O que faz:
   * Restauracao: devolve tudo para o celular nos lugares originais,
     reinstala os apps e recadastra as redes Wi-Fi.
 
+  * Extras: assistente de senhas Wi-Fi, galeria (galeria.html), lista de fotos
+    repetidas, historico de chamadas/SMS (se o celular permitir), liberar espaco
+    no celular, verificacao do backup e modo automatico.
+  * Na primeira vez instala sozinho o que precisa (Pillow e o adb do Google).
+
 Uso:
   python backup_celular.py              (abre o menu)
-  python backup_celular.py backup
-  python backup_celular.py restaurar
+  python backup_celular.py backup | restaurar | wifi | liberar | verificar | galeria | automatico
 Opcoes:
   --destino PASTA    onde guardar os backups (padrao: pasta "Backups" ao lado deste arquivo)
   --sem-apps         nao copia/reinstala aplicativos
@@ -29,6 +33,7 @@ Opcoes:
 import argparse
 import csv
 import datetime as dt
+import hashlib
 import html
 import json
 import os
@@ -39,8 +44,13 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
+import webbrowser
+import zipfile
 
-VERSAO = "1.0"
+VERSAO = "2.0"
+AUTO = False  # modo automatico: nao faz perguntas
 RAIZ = "/storage/emulated/0"  # armazenamento interno do celular ("/sdcard")
 PASTA_SCRIPT = os.path.dirname(os.path.abspath(__file__))
 MANIFESTO = "backup_info.json"
@@ -103,6 +113,8 @@ def tempo_legivel(seg):
 
 
 def perguntar(msg, padrao=True):
+    if AUTO:
+        return padrao
     sufixo = " [S/n] " if padrao else " [s/N] "
     try:
         r = input(msg + sufixo).strip().lower()
@@ -490,6 +502,8 @@ def fazer_backup(adb, destino, com_apps=True):
     print("========================================")
     if total_bytes > livre:
         print("ATENCAO: nao ha espaco suficiente no pendrive para tudo.")
+        if AUTO:
+            return
     if not perguntar("Iniciar o backup?"):
         return
 
@@ -507,8 +521,9 @@ def fazer_backup(adb, destino, com_apps=True):
         salvar_json(os.path.join(pasta, MANIFESTO), man)
         return
 
-    print("\nSalvando contatos, redes Wi-Fi e informacoes do sistema...")
+    print("\nSalvando contatos, mensagens, redes Wi-Fi e informacoes do sistema...")
     backup_contatos(adb, pasta)
+    backup_mensagens(adb, pasta)
     backup_wifi(adb, pasta, info)
     backup_sistema(adb, pasta)
 
@@ -516,11 +531,17 @@ def fazer_backup(adb, destino, com_apps=True):
     salvar_json(os.path.join(pasta, MANIFESTO), man)
     gerar_indice_fotos(pasta, man)
     shutil.rmtree(os.path.join(pasta, ".temp"), ignore_errors=True)
+    repetidas = relatorio_duplicadas(pasta, man)
+    gerar_galeria(pasta, man)
 
     print(f"\nBACKUP CONCLUIDO em: {pasta}")
+    print("  Abra 'galeria.html' nessa pasta para ver as fotos organizadas por data.")
+    if repetidas:
+        print(f"  {repetidas} foto(s)/video(s) repetidos encontrados (lista em 'duplicadas.csv').")
     if log.erros:
         print(f"{len(log.erros)} item(ns) nao puderam ser copiados (detalhes na pasta 'logs').")
     log("Backup concluido")
+    return pasta
 
 
 def copiar_arquivos(adb, pasta, man, pendentes, prog, rodada):
@@ -578,6 +599,7 @@ def registrar_arquivo(pasta, man, ocupados, rel, tam, mtime, tmp, rodada):
                                 nome_seguro(f"{d:%Y-%m-%d %H.%M.%S} - {nome}"))
         reg.update(meta)
         reg["tipo"] = "midia"
+        reg["hash"] = hash_rapido(tmp)
         data_arquivo = d.timestamp()
     else:
         desejado = os.path.join("Arquivos", caminho_local_seguro(rel))
@@ -665,12 +687,18 @@ def backup_contatos(adb, pasta):
     contatos = [c for c in contatos.values() if c["tel"] or c["email"]]
     if not contatos:
         log("Contatos: o celular nao permitiu ler os contatos pelo ADB.", erro=True)
-        print("  Contatos: nao foi possivel ler (exporte pelo app Contatos, veja o LEIA-ME).")
+        print("  Contatos: nao foi possivel ler (use o Smart Switch, veja o LEIA-ME).")
         return
     esc = lambda s: s.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
     pasta_c = os.path.join(pasta, "Contatos")
     os.makedirs(pasta_c, exist_ok=True)
-    with open(os.path.join(pasta_c, "contatos.vcf"), "w", encoding="utf-8", newline="\r\n") as f:
+    arq = os.path.join(pasta_c, "contatos.vcf")
+    if os.path.isfile(arq):
+        with open(arq, encoding="utf-8") as f:
+            antes = f.read().count("BEGIN:VCARD")
+        if len(contatos) < antes:  # celular zerado/menos contatos: guarda a lista antiga
+            os.replace(arq, os.path.join(pasta_c, f"contatos_ate_{dt.datetime.now():%Y-%m-%d}.vcf"))
+    with open(arq, "w", encoding="utf-8", newline="\r\n") as f:
         for c in contatos:
             nome = c["nome"] or (c["tel"] + c["email"])[0]
             f.write("BEGIN:VCARD\nVERSION:3.0\n")
@@ -691,6 +719,14 @@ def ler_wifi_csv(caminho):
                 if row.get("rede"):
                     redes[row["rede"]] = {"seguranca": row.get("seguranca", ""), "senha": row.get("senha", "")}
     return redes
+
+
+def _gravar_wifi_csv(arq, redes):
+    with open(arq, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["rede", "seguranca", "senha"])
+        for ssid, d in sorted(redes.items(), key=lambda x: x[0].lower()):
+            w.writerow([ssid, d["seguranca"], d["senha"]])
 
 
 def backup_wifi(adb, pasta, info):
@@ -728,11 +764,7 @@ def backup_wifi(adb, pasta, info):
             redes[ssid] = dados
         elif dados["senha"]:
             atual["senha"] = dados["senha"]
-    with open(arq, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.writer(f, delimiter=";")
-        w.writerow(["rede", "seguranca", "senha"])
-        for ssid, d in sorted(redes.items(), key=lambda x: x[0].lower()):
-            w.writerow([ssid, d["seguranca"], d["senha"]])
+    _gravar_wifi_csv(arq, redes)
     sem_senha = [s for s, d in redes.items() if not d["senha"] and d["seguranca"] != "open"]
     print(f"  Wi-Fi: {len(redes)} redes salvas.", end="")
     if sem_senha:
@@ -776,7 +808,9 @@ def escolher_backup(destino, serial):
               if os.path.isfile(os.path.join(destino, n, MANIFESTO))]
     if not opcoes:
         return None
-    mesmo = [o for o in opcoes if o.endswith(f"({serial})")]
+    if len(opcoes) == 1 and serial is None:
+        return opcoes[0]
+    mesmo = [o for o in opcoes if serial and o.endswith(f"({serial})")]
     if len(mesmo) == 1:
         print(f"\nBackup encontrado para este celular: {os.path.basename(mesmo[0])}")
         if perguntar("Usar este backup?"):
@@ -891,39 +925,537 @@ def restaurar(adb, destino, com_apps=True):
     log("Restauracao concluida")
 
 
+# --------------------------------------------------------------------------- instalacao automatica
+
+URLS_ADB = {
+    "win32": "https://dl.google.com/android/repository/platform-tools-latest-windows.zip",
+    "darwin": "https://dl.google.com/android/repository/platform-tools-latest-darwin.zip",
+    "linux": "https://dl.google.com/android/repository/platform-tools-latest-linux.zip",
+}
+
+
+def instalar_pacotes(pacotes):
+    """Instala pacotes do Python com o pip (usado so na primeira vez)."""
+    print(f"Instalando componentes: {', '.join(pacotes)} (so na primeira vez)...")
+    if subprocess.run([sys.executable, "-m", "pip", "--version"], capture_output=True).returncode != 0:
+        subprocess.run([sys.executable, "-m", "ensurepip", "--upgrade"], capture_output=True)
+    for extra in ([], ["--user"]):
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet",
+                            "--disable-pip-version-check", *extra, *pacotes])
+        if r.returncode == 0:
+            import importlib
+            import site
+            importlib.invalidate_caches()
+            try:
+                usuario = site.getusersitepackages()
+                if usuario not in sys.path:
+                    sys.path.append(usuario)
+            except Exception:
+                pass
+            return True
+    return False
+
+
+def preparar_dependencias():
+    faltando = []
+    for modulo, pacote in (("PIL", "pillow"), ("pillow_heif", "pillow-heif")):
+        try:
+            __import__(modulo)
+        except ImportError:
+            faltando.append(pacote)
+    if faltando and not instalar_pacotes(faltando):
+        print("Aviso: nao consegui instalar", ", ".join(faltando),
+              "- as datas das fotos serao lidas so pelo nome do arquivo.")
+
+
+def baixar_adb():
+    plataforma = "linux" if sys.platform.startswith("linux") else sys.platform
+    url = os.environ.get("BACKUP_CELULAR_ADB_URL") or URLS_ADB.get(plataforma)
+    if not url:
+        return None
+    print("\nBaixando as ferramentas de conexao do Android (SDK Platform-Tools, do Google)...")
+    print("Ao continuar voce concorda com os termos de uso do Android SDK do Google.")
+    destino_zip = os.path.join(PASTA_SCRIPT, "platform-tools.zip")
+
+    def progresso(blocos, tam_bloco, total):
+        if total > 0:
+            sys.stdout.write(f"\r  {min(100, blocos * tam_bloco * 100 // total)}%   ")
+            sys.stdout.flush()
+    try:
+        urllib.request.urlretrieve(url, destino_zip, progresso)
+        print()
+        with zipfile.ZipFile(destino_zip) as z:
+            z.extractall(PASTA_SCRIPT)
+        os.remove(destino_zip)
+    except Exception as e:
+        print(f"\nFalha no download: {e}")
+        return None
+    exe = achar_adb()
+    if exe and os.name != "nt":
+        os.chmod(exe, 0o755)
+    return exe
+
+
+# --------------------------------------------------------------------------- mensagens e chamadas
+
+def _mesclar_csv(caminho, cabecalho, linhas_novas, chave):
+    """Junta com o historico ja salvo (para nao perder nada se o celular foi zerado)."""
+    existentes = []
+    if os.path.isfile(caminho):
+        with open(caminho, encoding="utf-8-sig", newline="") as f:
+            existentes = list(csv.reader(f, delimiter=";"))[1:]
+    vistos, todas = set(), []
+    for linha in existentes + linhas_novas:
+        k = chave(linha)
+        if k not in vistos:
+            vistos.add(k)
+            todas.append(linha)
+    todas.sort(key=lambda l: l[0], reverse=True)
+    with open(caminho, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(cabecalho)
+        w.writerows(todas)
+    return len(todas)
+
+
+def _data_ms(ms):
+    try:
+        return dt.datetime.fromtimestamp(int(ms) / 1000).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OSError):
+        return ms
+
+
+def backup_mensagens(adb, pasta):
+    """Historico de chamadas e SMS (somente leitura; depende do celular permitir pelo ADB)."""
+    p = os.path.join(pasta, "Mensagens e Chamadas")
+    tipos_ch = {"1": "recebida", "2": "feita", "3": "perdida", "4": "correio de voz",
+                "5": "recusada", "6": "bloqueada"}
+    out = adb.shell("content query --uri content://call_log/calls "
+                    "--projection date:duration:type:number:name", timeout=600)
+    chamadas = [[_data_ms(d), tipos_ch.get(t, t), num, "" if nome == "NULL" else nome, dur]
+                for d, dur, t, num, nome in re.findall(
+                    r"^Row: \d+ date=(\d+), duration=(\d+), type=(\d+), number=(.*?), name=(.*)$", out, re.M)]
+    out = adb.shell("content query --uri content://sms --projection date:type:address:body", timeout=900)
+    sms = []
+    for linha in out.splitlines():
+        m = re.match(r"^Row: \d+ date=(\d+), type=(\d+), address=(.*?), body=(.*)$", linha)
+        if m:
+            d, t, end, corpo = m.groups()
+            sms.append([_data_ms(d), {"1": "recebida", "2": "enviada"}.get(t, t), end, corpo])
+        elif sms and not linha.startswith("Row:"):
+            sms[-1][3] += "\n" + linha  # mensagem com quebra de linha
+    partes = []
+    if chamadas:
+        os.makedirs(p, exist_ok=True)
+        n = _mesclar_csv(os.path.join(p, "chamadas.csv"), ["data", "tipo", "numero", "nome", "duracao_seg"],
+                         chamadas, lambda l: (l[0], l[2], l[1]))
+        partes.append(f"{n} chamadas")
+    if sms:
+        os.makedirs(p, exist_ok=True)
+        n = _mesclar_csv(os.path.join(p, "sms.csv"), ["data", "tipo", "numero", "mensagem"],
+                         sms, lambda l: (l[0], l[2], l[1]))
+        partes.append(f"{n} SMS")
+    if partes:
+        print(f"  Historico salvo: {', '.join(partes)}.")
+    else:
+        print("  SMS/chamadas: este celular nao libera pelo ADB (use o Smart Switch, veja o LEIA-ME).")
+
+
+# --------------------------------------------------------------------------- fotos repetidas e galeria
+
+def hash_rapido(caminho):
+    """Impressao digital do arquivo (tamanho + inicio + fim) para achar repetidos rapido."""
+    h = hashlib.sha1()
+    try:
+        tam = os.path.getsize(caminho)
+        h.update(str(tam).encode())
+        with open(caminho, "rb") as f:
+            h.update(f.read(1024 * 1024))
+            if tam > 1024 * 1024:
+                f.seek(-65536, os.SEEK_END)
+                h.update(f.read())
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def relatorio_duplicadas(pasta, man):
+    grupos, mudou = {}, False
+    for rel, d in man["arquivos"].items():
+        if d.get("tipo") != "midia":
+            continue
+        if not d.get("hash"):
+            d["hash"] = hash_rapido(os.path.join(pasta, d["local"]))
+            mudou = True
+        if d["hash"]:
+            grupos.setdefault(d["hash"], []).append((rel, d))
+    if mudou:
+        salvar_json(os.path.join(pasta, MANIFESTO), man)
+    repetidos = [g for g in grupos.values() if len(g) > 1]
+    with open(os.path.join(pasta, "duplicadas.csv"), "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.writer(f, delimiter=";")
+        w.writerow(["grupo", "data", "tamanho", "arquivo_no_backup", "caminho_no_celular"])
+        for i, g in enumerate(repetidos, 1):
+            for rel, d in g:
+                w.writerow([i, d.get("data"), tamanho_legivel(d["tam"]), d["local"], rel])
+    return sum(len(g) - 1 for g in repetidos)
+
+
+_HEIF_OK = None
+
+
+def _abrir_imagem(caminho):
+    global _HEIF_OK
+    from PIL import Image
+    if _HEIF_OK is None:
+        try:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+            _HEIF_OK = True
+        except ImportError:
+            _HEIF_OK = False
+    return Image.open(caminho)
+
+
+def miniatura(pasta, local):
+    nome = hashlib.sha1(local.encode("utf-8")).hexdigest()[:20] + ".jpg"
+    rel = os.path.join(".miniaturas", nome)
+    final = os.path.join(pasta, rel)
+    if os.path.exists(final):
+        return rel
+    try:
+        from PIL import ImageOps
+        with _abrir_imagem(os.path.join(pasta, local)) as im:
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((320, 320))
+            os.makedirs(os.path.dirname(final), exist_ok=True)
+            im.convert("RGB").save(final, "JPEG", quality=70)
+        return rel
+    except Exception:
+        return None
+
+
+def _legenda(data):
+    return f"{data[8:10]}/{data[5:7]} {data[11:16]}" if len(data) >= 16 else data
+
+
+def gerar_galeria(pasta, man):
+    midias = sorted(((d.get("data", ""), rel, d) for rel, d in man["arquivos"].items()
+                     if d.get("tipo") == "midia" and os.path.exists(os.path.join(pasta, d["local"]))),
+                    reverse=True)
+    if not midias:
+        return
+    try:
+        __import__("PIL")
+        tem_pil = True
+    except ImportError:
+        tem_pil = False
+    sem_mini = [d for _, _, d in midias if tem_pil and os.path.splitext(d["local"])[1].lower() in EXT_FOTO
+                and not os.path.exists(os.path.join(pasta, ".miniaturas",
+                                                    hashlib.sha1(d["local"].encode("utf-8")).hexdigest()[:20] + ".jpg"))]
+    prog = Progresso(len(sem_mini), len(sem_mini), "Gerando miniaturas da galeria...") if sem_mini else None
+    url = lambda c: urllib.parse.quote(c.replace(os.sep, "/"))
+    esc = html.escape
+    meses, anos = {}, []
+    for data, rel, d in midias:
+        meses.setdefault(data[:7], []).append((rel, d))
+    n_fotos = sum(1 for _, _, d in midias if os.path.splitext(d["local"])[1].lower() in EXT_FOTO)
+    corpo = []
+    for mes, itens in meses.items():
+        ano, m = mes.split("-") if "-" in mes else (mes, "01")
+        if ano not in anos:
+            anos.append(ano)
+            corpo.append(f'<h2 id="a{ano}">{ano}</h2>')
+        corpo.append(f'<h3>{MESES[int(m)]} de {ano} <small>{len(itens)} itens</small></h3><div class="grade">')
+        for rel, d in itens:
+            ext = os.path.splitext(d["local"])[1].lower()
+            mini = None
+            if ext in EXT_FOTO and tem_pil:
+                novo = d in sem_mini
+                mini = miniatura(pasta, d["local"])
+                if novo and prog:
+                    prog.avancar(1)
+            dica = esc(f"{d.get('data')}  {d.get('camera') or ''}\n{rel}")
+            capa = (f'<img loading="lazy" src="{url(mini)}" alt="">' if mini
+                    else f'<span class="ico">{"&#9654;" if ext in EXT_VIDEO else esc(ext)}</span>')
+            mapa = (f'<a class="pin" target="_blank" title="Ver no mapa" '
+                    f'href="https://maps.google.com/?q={d["lat"]},{d["lon"]}">&#128205;</a>'
+                    if d.get("lat") is not None else "")
+            corpo.append(f'<div class="item"><a href="{url(d["local"])}" target="_blank" title="{dica}">{capa}</a>'
+                         f'<div class="leg">{esc(_legenda(d.get("data", "")))}{mapa}</div></div>')
+        corpo.append("</div>")
+    if prog:
+        prog.fim()
+    nav = " ".join(f'<a href="#a{a}">{a}</a>' for a in anos)
+    pagina = f"""<!DOCTYPE html><html lang="pt-br"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Galeria do backup</title>
+<style>
+body{{font-family:system-ui,Segoe UI,Arial,sans-serif;margin:0;background:#f4f4f6;color:#222}}
+header{{position:sticky;top:0;background:#1f2937;color:#fff;padding:12px 20px;z-index:2}}
+header h1{{font-size:18px;margin:0 0 6px}} header a{{color:#93c5fd;margin-right:10px;text-decoration:none}}
+main{{padding:0 20px 40px}} h2{{margin:28px 0 0;font-size:26px}} h3{{font-weight:600;margin:18px 0 8px}}
+small{{color:#777;font-weight:400;font-size:13px}}
+.grade{{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}}
+.item{{background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 2px #0002}}
+.item img,.ico{{width:100%;aspect-ratio:1;object-fit:cover;display:flex;align-items:center;justify-content:center}}
+.ico{{background:#e5e7eb;color:#555;font-size:28px}}
+.leg{{font-size:12px;padding:4px 6px;display:flex;justify-content:space-between}} .pin{{text-decoration:none}}
+</style></head><body><header><h1>Galeria do backup - {esc(man.get("aparelho", {}).get("modelo", ""))}
+<small style="color:#ccc">{n_fotos} fotos, {len(midias) - n_fotos} videos</small></h1>{nav}</header>
+<main>{"".join(corpo)}</main></body></html>"""
+    with open(os.path.join(pasta, "galeria.html"), "w", encoding="utf-8") as f:
+        f.write(pagina)
+
+
+# --------------------------------------------------------------------------- assistente de senhas Wi-Fi
+
+def _senha_na_tela(xml):
+    nos = [dict(re.findall(r'([\w-]+)="([^"]*)"', a)) for a in re.findall(r"<node ([^>]*?)/?>", xml)]
+    textos = [(html.unescape(n.get("text", "")).strip(), n) for n in nos]
+    rotulos = ("senha", "password", "palavra-passe", "contrasena", "contraseña")
+
+    def valida(t):
+        return 8 <= len(t) <= 63 and not set(t) <= set("•●*·.") and t.lower() not in rotulos
+
+    for t, n in textos:
+        rid = n.get("resource-id", "").lower()
+        if ("password" in rid or "senha" in rid) and n.get("password") != "true" and valida(t):
+            return t
+    for i, (t, _) in enumerate(textos):
+        if t.lower() in rotulos:
+            for t2, n2 in textos[i + 1:i + 4]:
+                if n2.get("password") != "true" and valida(t2):
+                    return t2
+    return None
+
+
+def _senha_no_qr(adb):
+    try:
+        import cv2
+        import numpy
+    except ImportError:
+        if not instalar_pacotes(["opencv-python-headless"]):
+            return None
+        try:
+            import cv2
+            import numpy
+        except ImportError:
+            return None
+    cmd = [adb.exe] + (["-s", adb.serial] if adb.serial else []) + ["exec-out", "screencap", "-p"]
+    try:
+        png = subprocess.run(cmd, capture_output=True, timeout=30).stdout
+        img = cv2.imdecode(numpy.frombuffer(png, numpy.uint8), cv2.IMREAD_COLOR)
+        texto, _, _ = cv2.QRCodeDetector().detectAndDecode(img)
+    except Exception:
+        return None
+    m = re.search(r"(?:^WIFI:|;)P:((?:\\.|[^;\\])*)", texto or "")
+    return re.sub(r"\\(.)", r"\1", m.group(1)) if m else None
+
+
+def assistente_wifi(adb, destino):
+    adb.esperar_celular()
+    info = adb.info()
+    pasta = escolher_backup(destino, info["serial"]) or pasta_do_aparelho(destino, info)
+    arq = os.path.join(pasta, "Wi-Fi", "redes_wifi.csv")
+    print("\nAtualizando a lista de redes salvas no celular...")
+    backup_wifi(adb, pasta, info)
+    redes = ler_wifi_csv(arq)
+    faltam = [s for s, d in redes.items() if not d["senha"] and d["seguranca"] != "open"]
+    if not faltam:
+        print("Todas as redes ja tem senha salva.")
+        return
+    print(f"""
+{len(faltam)} rede(s) sem senha. Vou abrir a tela de Wi-Fi no celular.
+Para cada rede, no celular:
+  * toque na engrenagem da rede e depois em "Codigo QR"   (eu leio o QR sozinho), OU
+  * toque no olho ao lado da senha e use a digital       (eu leio o texto da tela).
+Depois aperte Enter aqui. Tambem pode digitar a senha direto, ou 'p' para pular.""")
+    adb.shell("am start -a android.settings.WIFI_SETTINGS", timeout=30)
+    for ssid in faltam:
+        while True:
+            try:
+                r = input(f"\nRede '{ssid}' - deixe a senha/QR na tela e aperte Enter: ")
+            except EOFError:
+                return
+            if r.strip().lower() == "p":
+                break
+            senha = r if r else None
+            if not senha:
+                adb.shell("uiautomator dump /data/local/tmp/tela.xml", timeout=30)
+                senha = _senha_na_tela(adb.shell("cat /data/local/tmp/tela.xml; rm -f /data/local/tmp/tela.xml"))
+                if not senha:
+                    print("  Nao achei a senha no texto da tela, tentando ler o codigo QR...")
+                    senha = _senha_no_qr(adb)
+                if not senha:
+                    print("  Nao consegui ler. Mostre a senha/QR na tela e tente de novo, ou digite a senha.")
+                    continue
+                if not perguntar(f"  Encontrei a senha: {senha}   Esta certa?"):
+                    continue
+            redes[ssid]["senha"] = senha
+            redes[ssid]["seguranca"] = redes[ssid]["seguranca"] or "wpa2"
+            _gravar_wifi_csv(arq, redes)
+            print("  Salva!")
+            break
+    print("\nPronto. As senhas ficam no pendrive e serao usadas na restauracao.")
+
+
+# --------------------------------------------------------------------------- liberar espaco / verificar
+
+def liberar_espaco(adb, destino):
+    adb.esperar_celular()
+    info = adb.info()
+    pasta = escolher_backup(destino, info["serial"])
+    if not pasta:
+        print("Faca um backup primeiro.")
+        return
+    man = carregar_manifesto(pasta)
+    r = input("\nApagar do celular fotos/videos com mais de quantos meses? [12]: ").strip()
+    meses = int(r) if r.isdigit() else 12
+    limite = (dt.datetime.now() - dt.timedelta(days=30 * meses)).strftime("%Y-%m-%d")
+    print("Conferindo o que esta seguro no backup...")
+    no_cel = adb.listar_arquivos()
+    cands, por_ano = [], {}
+    for rel, d in man["arquivos"].items():
+        local = os.path.join(pasta, d.get("local", ""))
+        if (d.get("tipo") == "midia" and d.get("data", "9") < limite and rel in no_cel
+                and no_cel[rel][0] == d["tam"] and os.path.isfile(local) and os.path.getsize(local) == d["tam"]):
+            cands.append(rel)
+            ano = por_ano.setdefault(d["data"][:4], [0, 0])
+            ano[0] += 1
+            ano[1] += d["tam"]
+    if not cands:
+        print("Nada para apagar (so apago o que ja esta conferido no backup).")
+        return
+    print("\nFotos/videos que estao no backup e podem sair do celular:")
+    for ano in sorted(por_ano):
+        print(f"  {ano}: {por_ano[ano][0]} itens ({tamanho_legivel(por_ano[ano][1])})")
+    total = sum(v[1] for v in por_ano.values())
+    print(f"  TOTAL: {len(cands)} itens, libera {tamanho_legivel(total)}")
+    print("Eles continuam no pendrive e na galeria.html. Na restauracao, voce escolhe se quer de volta.")
+    if input("Digite APAGAR para confirmar: ").strip().upper() != "APAGAR":
+        print("Cancelado.")
+        return
+    agora = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for i in range(0, len(cands), 50):
+        lote = cands[i:i + 50]
+        adb.shell("rm -f " + " ".join(shlex.quote(f"{RAIZ}/{r}") for r in lote), timeout=300)
+        for r in lote:
+            man["arquivos"][r]["liberado"] = agora
+    salvar_json(os.path.join(pasta, MANIFESTO), man)
+    adb.shell("content call --uri content://media --method scan_volume --arg external_primary", timeout=600)
+    print(f"Pronto: {tamanho_legivel(total)} liberados. Reinicie o celular se a galeria ainda mostrar as fotos.")
+
+
+def verificar_backup(destino):
+    pasta = escolher_backup(destino, None)
+    if not pasta:
+        print(f"Nenhum backup encontrado em {destino}")
+        return
+    man = carregar_manifesto(pasta)
+    print("\nConferindo os arquivos do backup...")
+    itens = list(man["arquivos"].items())
+    prog = Progresso(len(itens), len(itens), "")
+    problemas = []
+    for rel, d in itens:
+        local = os.path.join(pasta, d.get("local", ""))
+        if not os.path.isfile(local):
+            problemas.append((rel, "faltando"))
+        elif os.path.getsize(local) != d["tam"]:
+            problemas.append((rel, "tamanho diferente (corrompido?)"))
+        prog.avancar(1)
+    prog.fim()
+    apps_ruins = [p for p, d in man.get("apps", {}).items()
+                  if not all(os.path.isfile(os.path.join(pasta, a)) for a in d["apks"])]
+    print(f"\n  Arquivos conferidos: {len(itens)}   com problema: {len(problemas)}")
+    print(f"  Apps conferidos:     {len(man.get('apps', {}))}   com problema: {len(apps_ruins)}")
+    for rel, motivo in problemas[:20]:
+        print(f"    - {rel}: {motivo}")
+    if len(problemas) > 20:
+        print(f"    ... e mais {len(problemas) - 20}")
+    if (problemas or apps_ruins) and perguntar("Marcar para copiar de novo no proximo backup?"):
+        for rel, _ in problemas:
+            man["arquivos"][rel]["mtime"] = -1  # forca copiar de novo, sem esquecer o registro
+        for p in apps_ruins:
+            man["apps"][p]["tam"] = -1
+        salvar_json(os.path.join(pasta, MANIFESTO), man)
+        print("Ok. Conecte o celular e faca um backup (os que ainda estiverem no celular serao copiados).")
+    elif not problemas and not apps_ruins:
+        print("Tudo certo com o backup!")
+
+
+def modo_automatico(adb, destino, com_apps):
+    global AUTO
+    AUTO = True
+    print("\nMODO AUTOMATICO: toda vez que o celular for conectado (com depuracao USB),")
+    print("o backup comeca sozinho. Deixe esta janela aberta. Ctrl+C para sair.")
+    while True:
+        adb.serial = None
+        log.erros = []
+        fazer_backup(adb, destino, com_apps)
+        sys.stdout.write("\a")
+        print("\nPode desconectar o celular. Aguardando a proxima conexao...")
+        while True:
+            rc, out, _ = ADB(adb.exe).run(["devices"], timeout=20)
+            if f"{adb.serial}\tdevice" not in out:
+                break
+            time.sleep(3)
+
+
 # --------------------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser(description="Backup local de celular Android via ADB")
-    ap.add_argument("acao", nargs="?", choices=["backup", "restaurar"])
+    ap.add_argument("acao", nargs="?", choices=["backup", "restaurar", "wifi", "liberar", "verificar",
+                                                "galeria", "automatico"])
     ap.add_argument("--destino", default=os.path.join(PASTA_SCRIPT, "Backups"))
     ap.add_argument("--sem-apps", action="store_true")
     ap.add_argument("--adb")
     args = ap.parse_args()
 
     print(f"=== Backup Celular v{VERSAO} ===")
-    exe = achar_adb(args.adb)
+    preparar_dependencias()
+    exe = achar_adb(args.adb) or baixar_adb()
     if not exe:
-        print("\nNao encontrei o 'adb'. Baixe o 'SDK Platform-Tools' do Google e extraia a pasta\n"
+        print("\nNao consegui obter o 'adb'. Baixe o 'SDK Platform-Tools' do Google e extraia a pasta\n"
               f"'platform-tools' dentro de: {PASTA_SCRIPT}")
         return 1
-    try:
-        __import__("PIL")
-    except ImportError:
-        print("Aviso: Pillow nao instalado (pip install pillow). Datas das fotos serao lidas so pelo nome/arquivo.")
 
     acao = args.acao
     if not acao:
-        print("\n  1) Fazer backup do celular\n  2) Restaurar backup no celular\n  3) Sair")
-        acao = {"1": "backup", "2": "restaurar"}.get(input("Escolha: ").strip())
+        print("""
+  1) Fazer backup do celular
+  2) Restaurar backup no celular
+  3) Assistente de senhas Wi-Fi
+  4) Liberar espaco no celular (apaga fotos antigas que ja estao no backup)
+  5) Verificar se o backup esta integro
+  6) Abrir a galeria de fotos do backup
+  7) Modo automatico (faz backup sempre que conectar o celular)
+  0) Sair""")
+        acao = {"1": "backup", "2": "restaurar", "3": "wifi", "4": "liberar", "5": "verificar",
+                "6": "galeria", "7": "automatico"}.get(input("Escolha: ").strip())
         if not acao:
             return 0
     adb = ADB(exe)
+    com_apps = not args.sem_apps
     try:
         if acao == "backup":
-            fazer_backup(adb, args.destino, com_apps=not args.sem_apps)
-        else:
-            restaurar(adb, args.destino, com_apps=not args.sem_apps)
+            fazer_backup(adb, args.destino, com_apps)
+        elif acao == "restaurar":
+            restaurar(adb, args.destino, com_apps)
+        elif acao == "wifi":
+            assistente_wifi(adb, args.destino)
+        elif acao == "liberar":
+            liberar_espaco(adb, args.destino)
+        elif acao == "verificar":
+            verificar_backup(args.destino)
+        elif acao == "galeria":
+            pasta = escolher_backup(args.destino, None)
+            if pasta:
+                gerar_galeria(pasta, carregar_manifesto(pasta))
+                import pathlib
+                webbrowser.open(pathlib.Path(pasta, "galeria.html").resolve().as_uri())
+        elif acao == "automatico":
+            modo_automatico(adb, args.destino, com_apps)
     except KeyboardInterrupt:
         print("\nCancelado.")
     return 0
