@@ -849,6 +849,15 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
         return baixarTodos(msg.tabId, itens, msg.meta);
       }
       case 'hoje': return api('hoje');
+      case 'api': return api(msg.caminho, msg.json !== undefined ? { json: msg.json } : {});
+      case 'abrirIA': return abrirJanelaIA(msg.pergunta);
+      case 'focoIniciar': return focoIniciar(msg);
+      case 'focoStatus': return focoStatus();
+      case 'focoPausar': return focoPausar();
+      case 'focoPular': return focoFimFase(true);
+      case 'focoProxima': return focoProxima();
+      case 'focoParar': return focoParar();
+      case 'atualizarBadge': return atualizarBadge();
       case 'nota': return api('notas', { json: msg.nota });
       case 'gravar': return iniciarGravacao(msg);
       case 'parar': return pararGravacao();
@@ -864,6 +873,10 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
 chrome.alarms.get('lembrete-revisao', (a) => { if (!a) chrome.alarms.create('lembrete-revisao', { delayInMinutes: 1, periodInMinutes: 5 }); });
 chrome.alarms.onAlarm.addListener(async (alarme) => {
   if (alarme.name !== 'lembrete-revisao') return;
+  verificarLembreteEstudo().catch(() => {});
+  atualizarBadge().catch(() => {});
+  const { ajustes = {} } = await chrome.storage.local.get('ajustes');
+  if (ajustes.avisoRevisao === false) return;
   let r;
   try { r = await api('revisoes/lembrete'); } catch { return; } // pendrive desligado: tudo bem
   if (!r.sugestao) return;
@@ -882,3 +895,226 @@ async function abrirRevisoes(id) {
 }
 chrome.notifications.onClicked.addListener(abrirRevisoes);
 chrome.notifications.onButtonClicked.addListener(abrirRevisoes);
+
+
+// ======================================================================
+// v1.6 — Modo foco (Pomodoro), bloqueio de distrações, menu do botão direito, atalhos e avisos
+// ======================================================================
+const hojeLocal = () => new Date().toLocaleDateString('sv');
+const dataHoraLocal = (ms) => { const d = new Date(ms); return d.toLocaleDateString('sv') + ' ' + d.toTimeString().slice(0, 8); };
+async function focoCfg() { return (await chrome.storage.local.get('foco-cfg'))['foco-cfg'] || {}; }
+async function focoLer() { return (await chrome.storage.local.get('foco')).foco || null; }
+async function focoGravar(f) { if (f) await chrome.storage.local.set({ foco: f }); else await chrome.storage.local.remove('foco'); await badgeFoco(); }
+
+async function focoStatus() {
+  const f = await focoLer();
+  const { focoDia = {} } = await chrome.storage.local.get('focoDia');
+  const d = focoDia.data === hojeLocal() ? focoDia : { ciclos: 0, minutos: 0 };
+  return { ...(f || {}), ciclosHoje: d.ciclos, minutosHoje: d.minutos };
+}
+
+async function focoIniciar({ focoMin = 25, pausaMin = 5, materia = '' }) {
+  const f = { fase: 'foco', focoMin, pausaMin, materia, duracaoMin: focoMin, inicio: Date.now(), fim: Date.now() + focoMin * 60e3, pausadoRest: null, aguardando: false };
+  await focoGravar(f);
+  chrome.alarms.create('foco-fim', { when: f.fim });
+  chrome.alarms.create('foco-tique', { periodInMinutes: 1 });
+  return focoStatus();
+}
+
+async function focoPausar() {
+  const f = await focoLer();
+  if (!f || f.aguardando) return focoStatus();
+  if (f.pausadoRest == null) { f.pausadoRest = Math.max(0, f.fim - Date.now()); chrome.alarms.clear('foco-fim'); }
+  else { f.fim = Date.now() + f.pausadoRest; f.pausadoRest = null; chrome.alarms.create('foco-fim', { when: f.fim }); }
+  await focoGravar(f);
+  return focoStatus();
+}
+
+// registra no sistema o tempo de foco (entra no estudo do dia)
+async function registrarFoco(f, minutos) {
+  if (minutos < 1) return;
+  const { focoDia = {} } = await chrome.storage.local.get('focoDia');
+  const d = focoDia.data === hojeLocal() ? focoDia : { data: hojeLocal(), ciclos: 0, minutos: 0 };
+  d.minutos += minutos;
+  if (minutos >= f.focoMin - 1) d.ciclos++;
+  await chrome.storage.local.set({ focoDia: d });
+  await api('sessoes', { json: { materia: f.materia || 'Geral', minutos, inicio: dataHoraLocal(f.inicio), tipo: 'foco' } }).catch(() => {});
+}
+
+async function focoFimFase(pulou = false) {
+  const f = await focoLer();
+  if (!f) return focoStatus();
+  const cfg = await focoCfg();
+  chrome.alarms.clear('foco-fim');
+  if (f.fase === 'foco') {
+    const feitos = pulou ? Math.round((Date.now() - f.inicio - (f.pausadoRest != null ? 0 : 0)) / 60e3) : f.focoMin;
+    await registrarFoco(f, Math.min(f.focoMin, feitos));
+  }
+  const proxima = f.fase === 'foco' ? 'pausa' : 'foco';
+  if (!pulou) {
+    chrome.notifications.create('foco-' + Date.now(), {
+      type: 'basic', iconUrl: 'icones/128.png', silent: cfg.som === false, requireInteraction: !cfg.auto,
+      title: f.fase === 'foco' ? '🍅 Foco concluído!' : '☕ Pausa terminou',
+      message: f.fase === 'foco' ? `Mandou bem! ${f.focoMin} min${f.materia ? ' de ' + f.materia : ''} registrados. Hora de uma pausa de ${f.pausaMin} min.` : `Bora para mais ${f.focoMin} min de foco?`,
+    });
+  }
+  const n = { ...f, fase: proxima, duracaoMin: proxima === 'foco' ? f.focoMin : f.pausaMin, pausadoRest: null };
+  if (cfg.auto || pulou) {
+    n.inicio = Date.now(); n.fim = Date.now() + n.duracaoMin * 60e3; n.aguardando = false;
+    chrome.alarms.create('foco-fim', { when: n.fim });
+  } else {
+    n.aguardando = true; n.fim = Date.now() + n.duracaoMin * 60e3; n.pausadoRest = n.duracaoMin * 60e3;
+  }
+  await focoGravar(n);
+  return focoStatus();
+}
+
+async function focoProxima() {
+  const f = await focoLer();
+  if (!f) return focoStatus();
+  f.aguardando = false; f.pausadoRest = null; f.inicio = Date.now(); f.fim = Date.now() + f.duracaoMin * 60e3;
+  chrome.alarms.create('foco-fim', { when: f.fim });
+  await focoGravar(f);
+  return focoStatus();
+}
+
+async function focoParar() {
+  const f = await focoLer();
+  if (f && f.fase === 'foco' && !f.aguardando) {
+    const decorrido = f.pausadoRest != null ? f.duracaoMin * 60e3 - f.pausadoRest : Date.now() - f.inicio;
+    await registrarFoco(f, Math.min(f.focoMin, Math.round(decorrido / 60e3)));
+  }
+  chrome.alarms.clear('foco-fim'); chrome.alarms.clear('foco-tique');
+  await focoGravar(null);
+  return focoStatus();
+}
+
+async function badgeFoco() {
+  const f = await focoLer();
+  if (capturaAtual) return;
+  if (!f) return atualizarBadge();
+  const rest = f.pausadoRest ?? Math.max(0, f.fim - Date.now());
+  chrome.action.setBadgeText({ text: f.aguardando ? '!' : f.pausadoRest != null ? '⏸' : String(Math.ceil(rest / 60e3)) }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color: f.fase === 'foco' ? '#e8590c' : '#2b9a66' }).catch(() => {});
+}
+
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === 'foco-fim') focoFimFase(false);
+  if (a.name === 'foco-tique') badgeFoco();
+});
+
+// bloqueio de distrações durante o foco
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (!info.url || !/^https?:/.test(info.url)) return;
+  const f = await focoLer();
+  if (!f || f.fase !== 'foco' || f.aguardando || f.pausadoRest != null) return;
+  const cfg = await focoCfg();
+  if (cfg.bloquear === false) return;
+  const sites = cfg.sites || ['instagram.com', 'tiktok.com', 'facebook.com', 'x.com', 'twitter.com', 'netflix.com'];
+  const host = new URL(info.url).hostname.replace(/^www\./, '');
+  if (!sites.some((s) => host === s || host.endsWith('.' + s))) return;
+  chrome.tabs.update(tabId, { url: chrome.runtime.getURL('foco-bloqueado.html') + '?site=' + encodeURIComponent(host) + '&volta=' + encodeURIComponent(info.url) });
+});
+
+// contagem no ícone: cards + revisões do dia
+async function atualizarBadge() {
+  if (capturaAtual || (await focoLer())) return;
+  const { ajustes = {} } = await chrome.storage.local.get('ajustes');
+  if (ajustes.avisoBadge === false) return chrome.action.setBadgeText({ text: '' });
+  try {
+    const h = await api('hoje');
+    const n = (h.flashcards || 0) + (h.revisoes || 0);
+    chrome.action.setBadgeText({ text: n ? String(Math.min(n, 999)) : '' });
+    chrome.action.setBadgeBackgroundColor({ color: '#7048e8' });
+  } catch { chrome.action.setBadgeText({ text: '' }); }
+}
+
+// "ainda não estudou hoje?" no horário escolhido
+async function verificarLembreteEstudo() {
+  const { ajustes = {}, lembreteEstudoDia } = await chrome.storage.local.get(['ajustes', 'lembreteEstudoDia']);
+  if (!ajustes.avisoEstudar || lembreteEstudoDia === hojeLocal()) return;
+  const agora = new Date().toTimeString().slice(0, 5);
+  if (agora < (ajustes.horaLembrete || '20:00')) return;
+  const h = await api('hoje');
+  await chrome.storage.local.set({ lembreteEstudoDia: hojeLocal() });
+  if ((h.minutos || 0) > 0) return;
+  const nome = (ajustes.nome ?? 'Vinícius').trim();
+  chrome.notifications.create('estudar-' + Date.now(), {
+    type: 'basic', iconUrl: 'icones/128.png', requireInteraction: true,
+    title: `${nome ? nome + ', ' : ''}ainda dá tempo! 📚`,
+    message: `Hoje ainda não teve estudo. Que tal 25 minutos de foco agora?${h.flashcards ? ` Você tem ${h.flashcards} flashcards esperando.` : ''}`,
+    buttons: [{ title: '▶ Começar 25 min de foco' }],
+  });
+}
+chrome.notifications.onButtonClicked.addListener(async (id) => {
+  if (!id.startsWith('estudar-')) return;
+  chrome.notifications.clear(id);
+  const cfg = await focoCfg();
+  const [fm, pm] = cfg.preset || [25, 5];
+  focoIniciar({ focoMin: fm, pausaMin: pm });
+});
+
+// ---------- janela de resposta da IA ----------
+async function abrirJanelaIA(pergunta, contexto = '') {
+  const id = 'p' + Date.now();
+  await chrome.storage.session.set({ ['ia-' + id]: { pergunta, contexto } });
+  await chrome.windows.create({ url: chrome.runtime.getURL('ia.html') + '?id=' + id, type: 'popup', width: 520, height: 640 });
+  return { ok: true };
+}
+
+// ---------- menu do botão direito ----------
+function criarMenus() {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'ep', title: 'Estudos Pendrive', contexts: ['selection', 'page'] });
+    chrome.contextMenus.create({ id: 'ep-nota', parentId: 'ep', title: '📝 Salvar seleção como anotação', contexts: ['selection'] });
+    chrome.contextMenus.create({ id: 'ep-cards', parentId: 'ep', title: '🃏 Criar flashcards com a IA', contexts: ['selection'] });
+    chrome.contextMenus.create({ id: 'ep-explicar', parentId: 'ep', title: '🤖 Explicar com a IA', contexts: ['selection'] });
+    chrome.contextMenus.create({ id: 'ep-buscar', parentId: 'ep', title: '🔎 Pesquisar "%s" nos meus materiais', contexts: ['selection'] });
+    chrome.contextMenus.create({ id: 'ep-foco', parentId: 'ep', title: '⏱️ Começar/pausar foco', contexts: ['page', 'selection'] });
+    chrome.contextMenus.create({ id: 'ep-sistema', parentId: 'ep', title: '🏠 Abrir o sistema', contexts: ['page', 'selection'] });
+  });
+}
+chrome.runtime.onInstalled.addListener(criarMenus);
+chrome.runtime.onStartup.addListener(criarMenus);
+
+async function anotarSelecao(texto, tab) {
+  const t = (texto || '').trim();
+  if (!t) return avisar('Nada selecionado', 'Selecione um texto na página antes.');
+  try {
+    await api('notas', { json: { titulo: (tab?.title || 'Trecho').slice(0, 80), texto: t + (tab?.url ? `\n\n[Fonte](${tab.url})` : '') } });
+    avisar('📝 Anotação salva', t.slice(0, 120));
+  } catch (e) { avisar('Não consegui salvar', e.message); }
+}
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  const sel = (info.selectionText || '').trim();
+  switch (info.menuItemId) {
+    case 'ep-nota': return anotarSelecao(sel, tab);
+    case 'ep-cards':
+      try {
+        avisar('🃏 Criando flashcards…', 'A IA está lendo o trecho.');
+        const r = await api('flashcards/gerar', { json: { texto: sel, materia: '', quantidade: Math.min(10, Math.max(3, Math.round(sel.length / 300))) } });
+        avisar('🃏 Flashcards criados', `${r.criados ?? r.novos ?? ''} cartões novos. Estão em Flashcards.`);
+      } catch (e) { avisar('Não consegui criar', e.message); }
+      return;
+    case 'ep-explicar': return abrirJanelaIA('Explique de forma simples e objetiva, com foco em concurso público, o trecho abaixo. Destaque o que costuma cair em prova e pegadinhas.', sel);
+    case 'ep-buscar': return chrome.tabs.create({ url: (await servidor()) + '/#/busca/' + encodeURIComponent(sel.slice(0, 200)) });
+    case 'ep-foco': { const f = await focoLer(); return f ? focoPausar() : focoIniciar({ focoMin: ((await focoCfg()).preset || [25])[0], pausaMin: ((await focoCfg()).preset || [25, 5])[1] }); }
+    case 'ep-sistema': return chrome.tabs.create({ url: await servidor() });
+  }
+});
+
+// ---------- atalhos de teclado ----------
+chrome.commands.onCommand.addListener(async (cmd, tab) => {
+  if (cmd === 'abrir-sistema') return chrome.tabs.create({ url: await servidor() });
+  if (cmd === 'foco') {
+    const f = await focoLer();
+    if (!f) { const cfg = await focoCfg(); const [fm, pm] = cfg.preset || [25, 5]; await focoIniciar({ focoMin: fm, pausaMin: pm }); return avisar('⏱️ Foco começou', `${fm} minutos. Bom estudo!`); }
+    if (f.aguardando) return focoProxima();
+    return focoPausar();
+  }
+  if (cmd === 'anotar-selecao' && tab?.id) {
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => String(getSelection()) }).catch(() => [{}]);
+    return anotarSelecao(r?.result, tab);
+  }
+});

@@ -19,7 +19,7 @@ import (
 
 func registrarRotas(m *http.ServeMux) {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, r *http.Request) {
-		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.5"})
+		responder(w, map[string]any{"ok": true, "app": assinatura, "porta": portaAtual, "dados": dadosDir, "versao": "1.6"})
 	})
 	m.HandleFunc("POST /api/painel", postPainel)
 	m.HandleFunc("GET /api/painel", getPainel)
@@ -807,7 +807,7 @@ func getConfigAPI(w http.ResponseWriter, r *http.Request) {
 		modelo = modeloPadrao
 	}
 	responder(w, map[string]any{"gemini_configurado": chave != "", "gemini_chave": mascara, "gemini_modelo": modelo,
-		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete(), "antigo_dias": diasAntigo(), "tempo_alvo_questao": tempoAlvoQuestao()})
+		"meta_minutos": atoi(getConfig("meta_minutos")), "lembrete_min": intervaloLembrete(), "antigo_dias": diasAntigo(), "tempo_alvo_questao": tempoAlvoQuestao(), "nome": getConfig("nome")})
 }
 
 func postConfigAPI(w http.ResponseWriter, r *http.Request) {
@@ -836,6 +836,13 @@ func postConfigAPI(w http.ResponseWriter, r *http.Request) {
 		if n := atoi(strings.TrimSpace(v)); n >= 0 && n <= 1440 {
 			setConfig("lembrete_min", strconv.Itoa(n))
 		}
+	}
+	if v, ok := b["nome"]; ok {
+		v = strings.TrimSpace(v)
+		if len([]rune(v)) > 40 {
+			v = string([]rune(v)[:40])
+		}
+		setConfig("nome", v)
 	}
 	if v, ok := b["meta_minutos"]; ok {
 		if n := atoi(strings.TrimSpace(v)); n >= 0 && n <= 1440 {

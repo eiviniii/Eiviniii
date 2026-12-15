@@ -20,23 +20,20 @@ const metaAula = () => ({ materia: materiaEscolhida() || materiaisAchados?.mater
 const ehProdez = (h) => /(^|\.)prodezconcursos\.com\.br$/.test(h);
 
 async function iniciar() {
-  if (location.hash === '#opcoes') {
-    $('#principal').hidden = true; $('#opcoes').hidden = false;
-    $('#servidor').value = (await chrome.storage.local.get('servidor')).servidor || '';
-    $('#salvarOp').onclick = async () => { await chrome.storage.local.set({ servidor: $('#servidor').value.trim().replace(/\/$/, '') }); $('#opMsg').textContent = 'Salvo ✔'; };
-    return;
-  }
   [aba] = await chrome.tabs.query({ active: true, currentWindow: true });
   servidorURL = (await chrome.storage.local.get('servidor')).servidor || servidorURL;
   enviar({ tipo: 'status' }).then((st) => { if (st?.endereco) servidorURL = st.endereco; }).catch(() => {});
   $('#abrir').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL }); };
 
-  try { await enviar({ tipo: 'status' }); $('#st').innerHTML = '<span class="ponto on"></span> pendrive conectado'; carregarHoje(); }
+  try { await enviar({ tipo: 'status' }); $('#st').innerHTML = '<span class="ponto on"></span> pendrive conectado'; carregarHoje(); window.depoisDeConectar?.(); }
   catch { $('#st').innerHTML = '<span class="ponto off"></span> desligado — rode INICIAR-ESTUDOS'; }
   document.querySelectorAll('[data-ir]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL + '/' + a.dataset.ir }); }; });
   document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => trocarAba(b.dataset.aba); });
-  const { abaPopup } = await chrome.storage.local.get('abaPopup');
-  if (abaPopup) trocarAba(abaPopup);
+  const { abaPopup, ajustes = {} } = await chrome.storage.local.get(['abaPopup', 'ajustes']);
+  // numa aula do Prodez, abre direto na aba Aula
+  const naAula = /\/aula\//.test(aba?.url || '') && /^https?:/.test(aba?.url || '') && ehProdez(new URL(aba.url).hostname);
+  const inicial = location.hash === '#opcoes' ? 'ajustes' : ajustes.abaInicial || (naAula ? 'aula' : abaPopup);
+  if (inicial && document.getElementById('aba-' + inicial)) trocarAba(inicial);
   enviar({ tipo: 'statusFlashcards' }).then((st) => { if (st?.emAndamento) mostrarImportando(st); }).catch(() => {});
 
   const host = aba?.url?.startsWith('http') ? new URL(aba.url).hostname : '';

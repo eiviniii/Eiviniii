@@ -32,6 +32,7 @@ type aulaPlano struct {
 	Minutos  int    `json:"minutos"`
 	Atrasada bool   `json:"atrasada,omitempty"`
 	Real     bool   `json:"real,omitempty"` // duração lida do vídeo da aula
+	URL      string `json:"url,omitempty"`
 	feita    bool
 	estudada string
 }
@@ -87,7 +88,7 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 		padrao = *minAula
 	}
 	rows, err := db.Query(`SELECT id, COALESCE(semana,0), COALESCE(dia,''), COALESCE(ordem,0), COALESCE(materia,''), COALESCE(titulo,''),
-		COALESCE(estudada_em,''), COALESCE(concluida,0), COALESCE(duracao_min,0), COALESCE(duracao_real,0) FROM aulas WHERE curso_id=? ORDER BY semana, ordem`, cursoID)
+		COALESCE(estudada_em,''), COALESCE(concluida,0), COALESCE(duracao_min,0), COALESCE(duracao_real,0), COALESCE(url,'') FROM aulas WHERE curso_id=? ORDER BY semana, ordem`, cursoID)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +97,7 @@ func calcularPlano(cursoID int64) (map[string]any, error) {
 	for rows.Next() {
 		a := &aulaPlano{}
 		var conc, real int
-		rows.Scan(&a.ID, &a.Semana, &a.Dia, &a.Ordem, &a.Materia, &a.Titulo, &a.estudada, &conc, &a.Minutos, &real)
+		rows.Scan(&a.ID, &a.Semana, &a.Dia, &a.Ordem, &a.Materia, &a.Titulo, &a.estudada, &conc, &a.Minutos, &real, &a.URL)
 		a.feita = a.estudada != "" || conc == 1
 		a.Real = real == 1 && a.Minutos > 0
 		if a.estudada != "" && a.Semana > 0 && (primeiraEstudada == "" || a.estudada < primeiraEstudada) {

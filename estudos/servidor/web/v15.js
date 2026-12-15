@@ -23,6 +23,7 @@ rotas.config = async () => {
   primeiro.insertAdjacentHTML('beforebegin', aparenciaHTML(tema));
   primeiro.insertAdjacentHTML('afterend', googleHTML(goo));
   ligarAparencia(tema);
+  $('#cfgNome').value = cfg.nome || NOME_PADRAO;
   if (location.hash.includes('aparencia')) $('#cardAparencia').scrollIntoView();
   if (location.hash.includes('google')) $('#cardGoogle').scrollIntoView();
 };
@@ -48,6 +49,7 @@ async function testarIA() {
 // ---------------- Aparência ----------------
 function aparenciaHTML({ tema: t = {}, cursos = [] }) {
   return `<div class="card" id="cardAparencia"><h2>🎨 Aparência</h2>
+  <div class="linha" style="max-width:520px"><label class="dica" style="flex:none">👋 Seu nome</label><input type="text" id="cfgNome" maxlength="40" placeholder="Como devo te chamar?"><button class="btn" onclick="api('config',{json:{nome:$('#cfgNome').value}}).then(()=>{$('#cfgNomeMsg').textContent='✔';saudar()})">Salvar</button><span class="dica" id="cfgNomeMsg"></span></div>
   <p class="dica">Escolha as cores, o fundo e o jeito do sistema. A mudança aparece na hora; clique em <b>Salvar</b> para guardar no pendrive.</p>
   <div class="tema-presets">${Object.entries(TEMAS_PRONTOS).map(([k, p]) => `<button class="tema-preset ${(t.preset || 'indigo') === k && !t.pri ? 'ativo' : ''}" data-preset="${k}"><i style="background:linear-gradient(135deg,${p.g.join(',')})"></i><span>${p.nome}</span></button>`).join('')}</div>
   <div class="duas">
@@ -298,7 +300,22 @@ rotas.flashcards = async (modo, materia) => {
   </div>`);
 };
 
+// ---------------- saudação com o seu nome ----------------
+const NOME_PADRAO = 'Vinícius';
+async function saudar() {
+  const cfg = await api('config').catch(() => ({}));
+  const nome = (cfg.nome || NOME_PADRAO).trim();
+  const h = new Date().getHours();
+  const oi = h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const el = app.querySelector('h1');
+  if (el && location.hash.replace(/^#\/?/, '').split('/')[0] in { '': 1, painel: 1 }) el.innerHTML = `${oi}, ${esc(nome)}! 👋 <small class="dica" style="font-size:14px;font-weight:500">vamos estudar?</small>`;
+  const logo = $('.logo small'); if (logo) logo.textContent = 'Pendrive de ' + nome;
+}
+const _painelSaud = rotas.painel;
+rotas.painel = async () => { await _painelSaud(); saudar(); };
+
 // ---------------- Início (fica no fim: todas as abas já registradas) ----------------
 verificar(); setInterval(verificar, 15000);
 nivelNoMenu(); setInterval(nivelNoMenu, 120000);
 navegar();
+saudar();

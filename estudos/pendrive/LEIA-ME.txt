@@ -145,6 +145,29 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
+11) NOVIDADES DA VERSAO 1.6 (EXTENSAO)
+----------------------------------------------------------
+ATUALIZAR ..... Depois de copiar, va em chrome://extensions (ou
+                opera://extensions) e clique em recarregar na extensao.
+                Ela pede uma permissao nova (menu do botao direito).
+HOJE .......... Aba nova: saudacao com o seu nome, frase do dia (clique
+                nela para trocar), aulas de hoje (clique abre a aula no
+                Prodez), pesquisa nos seus PDFs, atalhos e anotacao
+                rapida com "Perguntar a IA".
+FOCO .......... Pomodoro 25/5, 50/10, 90/15 ou o seu tempo. O tempo de
+                foco entra no estudo do dia do sistema. Durante o foco
+                bloqueia Instagram, TikTok, etc. (lista editavel).
+                O numero no icone mostra os minutos que faltam.
+BOTAO DIREITO . Selecione um texto em qualquer site -> botao direito ->
+                Estudos Pendrive: salvar como anotacao, criar
+                flashcards com a IA, explicar com a IA, pesquisar.
+ATALHOS ....... Alt+Shift+S abre o sistema; Alt+Shift+F comeca/pausa o
+                foco; Alt+Shift+Q anota o texto selecionado.
+AJUSTES ....... Seu nome e emoji, 8 cores (ou as cores do sistema),
+                claro/escuro, largura, modo compacto, aba inicial,
+                avisos (revisao, contagem no icone, "ainda nao estudou
+                hoje" no horario que voce escolher) e exportar ajustes.
+
 10) NOVIDADES DA VERSAO 1.5
 ----------------------------------------------------------
 IA (GEMINI) ... O Google desativou modelos antigos (ex.: o erro "model

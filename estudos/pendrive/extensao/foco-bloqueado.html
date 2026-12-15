@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>Modo foco</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; color: #fff;
+    background: radial-gradient(circle at 20% 20%, #4c1d95 0%, #1e1b4b 45%, #020617 100%); }
+  .caixa { text-align: center; max-width: 520px; padding: 30px; }
+  .ic { font-size: 64px; } h1 { margin: 10px 0 6px; font-size: 30px; }
+  .tempo { font-size: 64px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.02em; margin: 14px 0; background: linear-gradient(135deg, #ffd43b, #ff922b); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  p { opacity: .85; } .frase { font-style: italic; opacity: .9; margin-top: 18px; }
+  button { font: inherit; border: 0; border-radius: 12px; padding: 12px 20px; cursor: pointer; margin: 6px; }
+  .pri { background: linear-gradient(135deg, #4c6ef5, #7048e8); color: #fff; font-weight: 600; }
+  .sec { background: rgba(255,255,255,.12); color: #fff; }
+</style></head>
+<body><div class="caixa">
+  <div class="ic">🛡️</div>
+  <h1 id="titulo">Foco!</h1>
+  <p><b id="site"></b> está bloqueado enquanto você estuda.</p>
+  <div class="tempo" id="tempo">--:--</div>
+  <p>de foco restantes</p>
+  <div><button class="pri" id="voltar">📚 Voltar a estudar</button><button class="sec" id="liberar">Liberar só desta vez (pausa o foco)</button></div>
+  <div class="frase" id="frase"></div>
+</div>
+<script src="foco-bloqueado.js"></script></body></html>

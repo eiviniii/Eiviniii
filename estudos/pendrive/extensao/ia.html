@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>Professor IA — Estudos Pendrive</title>
+<style>
+  :root { --pri: #4c6ef5; --pri2: #7048e8; }
+  body { margin: 0; font: 14.5px/1.6 system-ui, "Segoe UI", Roboto, sans-serif; color: #1b2134; background: #f5f6fb; }
+  @media (prefers-color-scheme: dark) { body { background: #12151c; color: #e7eaf3; } .caixa, .trecho { background: #1b2029 !important; border-color: #2b3242 !important; } }
+  header { background: linear-gradient(135deg, var(--pri), var(--pri2)); color: #fff; padding: 14px 18px; font-weight: 700; }
+  main { padding: 14px 16px; }
+  .trecho { background: #fff; border-left: 4px solid var(--pri); border-radius: 10px; padding: 8px 12px; font-size: 13px; max-height: 120px; overflow: auto; white-space: pre-wrap; opacity: .85; }
+  .caixa { background: #fff; border: 1px solid #e6e9f2; border-radius: 12px; padding: 12px 16px; margin-top: 12px; }
+  .caixa h1, .caixa h2, .caixa h3 { font-size: 15px; margin: 12px 0 4px; }
+  .girando { display: inline-block; animation: g 1s linear infinite; } @keyframes g { to { transform: rotate(360deg); } }
+  textarea { width: 100%; box-sizing: border-box; font: inherit; border-radius: 10px; border: 1px solid #d8ddea; padding: 8px; margin-top: 10px; background: inherit; color: inherit; }
+  button { font: inherit; border: 0; border-radius: 10px; padding: 8px 14px; cursor: pointer; background: linear-gradient(135deg, var(--pri), var(--pri2)); color: #fff; font-weight: 600; margin-top: 6px; }
+  button.sec { background: #e9ecf5; color: #1b2134; }
+  .fontes { font-size: 12px; opacity: .7; margin-top: 6px; }
+</style></head>
+<body><header>🤖 Professor IA</header>
+<main>
+  <div class="trecho" id="trecho" hidden></div>
+  <div class="caixa" id="resposta"><span class="girando">⏳</span> Pensando…</div>
+  <textarea id="seguir" rows="2" placeholder="Pergunte mais alguma coisa sobre isso…"></textarea>
+  <button id="bSeguir">Perguntar</button> <button class="sec" id="bNota">📝 Salvar resposta em Anotações</button> <button class="sec" id="bCards">🃏 Virar flashcards</button>
+  <div class="fontes" id="msg"></div>
+</main>
+<script src="ia.js"></script></body></html>
