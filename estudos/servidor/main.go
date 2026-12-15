@@ -62,7 +62,12 @@ func main() {
 	registrarRotas(mux)
 
 	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("/", http.FileServer(http.FS(sub)))
+	arqWeb := http.FileServer(http.FS(sub))
+	// Sem cache: depois de trocar o programa, o navegador nunca mostra a tela antiga.
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		arqWeb.ServeHTTP(w, r)
+	}))
 	mux.Handle("/arquivos/", http.StripPrefix("/arquivos/", http.FileServer(noDirFS{http.Dir(dadosDir)})))
 
 	// Escolhe a porta. Se a 8765 estiver ocupada por OUTRO programa (ex.: outro sistema seu em localhost),

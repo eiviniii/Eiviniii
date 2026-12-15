@@ -222,7 +222,7 @@ func trocarModelo(cod int, msg string) bool {
 		return true
 	}
 	m := strings.ToLower(msg)
-	for _, x := range []string{"no longer available", "not found", "not supported", "deprecated", "not available", "unavailable", "quota", "overloaded"} {
+	for _, x := range []string{"no longer available", "not found", "not supported", "deprecated", "not available", "unavailable", "quota", "overloaded", "high demand", "try again later"} {
 		if strings.Contains(m, x) {
 			return true
 		}
@@ -246,22 +246,35 @@ func chamarGemini(sistema string, conts []conteudoIA, comoJSON bool, limite time
 	if len(modelos) == 0 {
 		modelos = ordemModelos(preferido, nil)
 	}
+	if len(modelos) > 6 {
+		modelos = modelos[:6]
+	}
 	var ultimo error
-	for i, modelo := range modelos {
-		if i >= 6 {
-			break
+	aposentado := false // o preferido não existe mais (404): aí sim muda a configuração
+	// 2 rodadas: se todos estiverem sobrecarregados ("high demand"), espera um pouco e tenta de novo
+	for rodada := 0; rodada < 2; rodada++ {
+		if rodada == 1 {
+			time.Sleep(5 * time.Second)
 		}
-		texto, cod, err := chamarModelo(chave, modelo, sistema, conts, comoJSON, limite)
-		if err == nil {
-			if modelo != getConfig("gemini_modelo") && getConfig("gemini_modelo") != "auto" {
-				setConfig("gemini_modelo", modelo) // corrige a configuração para o modelo que funciona
+		for i, modelo := range modelos {
+			texto, cod, err := chamarModelo(chave, modelo, sistema, conts, comoJSON, limite)
+			if err == nil {
+				if aposentado && modelo != getConfig("gemini_modelo") && getConfig("gemini_modelo") != "auto" {
+					setConfig("gemini_modelo", modelo) // corrige a configuração para o modelo que funciona
+				}
+				return texto, nil
 			}
-			return texto, nil
+			ultimo = err
+			if i == 0 && (cod == 404 || strings.Contains(strings.ToLower(err.Error()), "no longer available")) {
+				aposentado = true
+			}
+			if cod == -1 || !trocarModelo(cod, err.Error()) {
+				return "", err
+			}
 		}
-		ultimo = err
-		if cod == -1 || !trocarModelo(cod, err.Error()) {
-			return "", err
-		}
+	}
+	if ultimo != nil && strings.Contains(strings.ToLower(ultimo.Error()), "demand") {
+		return "", fmt.Errorf("os servidores do Gemini estão sobrecarregados agora (isso passa em alguns minutos). A leitura automática do edital continua valendo; tente \"Destrinchar com IA\" de novo daqui a pouco")
 	}
 	return "", ultimo
 }

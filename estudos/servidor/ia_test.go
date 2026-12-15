@@ -61,3 +61,30 @@ func TestGeminiTrocaModeloAposentado(t *testing.T) {
 		t.Fatalf("devia ter passado a usar o modelo novo, ficou %s", m)
 	}
 }
+
+func TestGeminiSobrecarregadoNaoMudaPreferencia(t *testing.T) {
+	bancoTeste(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET":
+			w.Write([]byte(`{"models":[{"name":"models/gemini-flash-latest","supportedGenerationMethods":["generateContent"]},{"name":"models/gemini-3.5-flash","supportedGenerationMethods":["generateContent"]}]}`))
+		case strings.Contains(r.URL.Path, "gemini-flash-latest"):
+			w.WriteHeader(503)
+			w.Write([]byte(`{"error":{"message":"This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."}}`))
+		default:
+			w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}`))
+		}
+	}))
+	defer srv.Close()
+	geminiBase = srv.URL
+	cacheModelos.lista = nil
+	setConfig("gemini_chave", "abc")
+	setConfig("gemini_modelo", "gemini-flash-latest")
+	r, err := chamarGemini("x", []conteudoIA{{"user", []parteIA{{Text: "oi"}}}}, false, 5*time.Second)
+	if err != nil || r != "OK" {
+		t.Fatalf("devia usar outro modelo: %q %v", r, err)
+	}
+	if m := getConfig("gemini_modelo"); m != "gemini-flash-latest" {
+		t.Fatalf("sobrecarga passageira não pode mudar a preferência: %s", m)
+	}
+}
