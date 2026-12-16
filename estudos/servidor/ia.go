@@ -104,11 +104,17 @@ func cortar(s string, n int) string {
 type parteIA struct {
 	Text       string      `json:"text,omitempty"`
 	InlineData *dadoInline `json:"inline_data,omitempty"` // PDF/imagem enviados junto (resumos)
-	Thought bool   `json:"thought,omitempty"` // modelos novos podem mandar o "raciocínio" separado
+	FileData   *dadoArq    `json:"file_data,omitempty"`   // arquivo grande enviado antes (áudio das aulas)
+	Thought    bool        `json:"thought,omitempty"`     // modelos novos podem mandar o "raciocínio" separado
 }
 type dadoInline struct {
 	MimeType string `json:"mime_type"`
 	Data     string `json:"data"` // base64
+}
+
+type dadoArq struct {
+	MimeType string `json:"mime_type"`
+	FileURI  string `json:"file_uri"`
 }
 
 type conteudoIA struct {

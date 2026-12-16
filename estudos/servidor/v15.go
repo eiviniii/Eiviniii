@@ -81,7 +81,7 @@ func postDuracaoAula(w http.ResponseWriter, r *http.Request) {
 func getAulasVisitadas(w http.ResponseWriter, r *http.Request) {
 	cu := r.URL.Query().Get("curso_url")
 	rows, err := db.Query(`SELECT a.titulo, COALESCE(a.duracao_real,0),
-		(SELECT COUNT(*) FROM arquivos f WHERE f.aula_id=a.id)
+		(SELECT COUNT(*) FROM arquivos f WHERE f.aula_id=a.id), COALESCE(a.sem_material,0)
 		FROM aulas a JOIN cursos c ON c.id=a.curso_id WHERE (c.url=? OR ?='') AND a.visitada_em IS NOT NULL`, cu, cu)
 	if err != nil {
 		falha(w, err, 500)
@@ -91,9 +91,9 @@ func getAulasVisitadas(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
 	for rows.Next() {
 		var t string
-		var real, arqs int
-		rows.Scan(&t, &real, &arqs)
-		out = append(out, map[string]any{"titulo": t, "real": real == 1, "arquivos": arqs})
+		var real, arqs, sem int
+		rows.Scan(&t, &real, &arqs, &sem)
+		out = append(out, map[string]any{"titulo": t, "real": real == 1, "arquivos": arqs, "sem_material": sem == 1})
 	}
 	responder(w, out)
 }

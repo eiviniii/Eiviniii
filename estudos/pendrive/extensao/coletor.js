@@ -474,7 +474,42 @@
       else titulo = linhas(prox)[0] || '';
     }
     if (!titulo || titulo.length > 150) { titulo = materia; materia = ''; }
-    return { materia: materia.slice(0, 80), titulo: (titulo || document.title).slice(0, 150) };
+    // o título que o site mostra logo ACIMA do vídeo é o mais confiável (o da aba é genérico)
+    const acima = tituloAcimaDoPlayer();
+    const norm = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+    const candidatos = [...new Set([acima, titulo, document.title].map((x) => (x || '').trim()).filter((x) => x && x.length <= 150))];
+    if (acima && norm(acima) !== norm(materia)) titulo = acima;
+    return { materia: materia.slice(0, 80), titulo: (titulo || document.title).slice(0, 150), titulos: candidatos.slice(0, 5) };
+  }
+
+  // Texto logo acima do player (vídeo ou iframe do vídeo): pega o mais perto, preferindo letra maior.
+  function tituloAcimaDoPlayer() {
+    const players = [...document.querySelectorAll('video, iframe, [class*=player i], [id*=player i]')]
+      .map((el) => ({ el, r: el.getBoundingClientRect() }))
+      .filter((p) => p.r.width * p.r.height > 40000 && getComputedStyle(p.el).visibility !== 'hidden');
+    if (!players.length) return '';
+    const p = players.sort((a, b) => b.r.width * b.r.height - a.r.width * a.r.height)[0];
+    // o contêiner do player (às vezes o player é só uma parte da caixa preta)
+    let topo = p.r.top;
+    for (const q of players) if (q.el.contains(p.el) && q.r.top < topo && p.r.top - q.r.top < 120) topo = q.r.top;
+    const RUIDO = /^(voltar|anterior|pr[oó]xim[ao]|marcar|conclu|assistir|play|pause|compartilhar|menu|in[ií]cio|home|\d+[:/]\d+|\d+%|semana\s*\d+)$/i;
+    let melhor = null;
+    for (const el of document.body.querySelectorAll('h1,h2,h3,h4,h5,h6,p,span,div,strong,b,a,label')) {
+      // só elementos com texto próprio (não a soma dos filhos)
+      const proprio = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ').replace(/\s+/g, ' ').trim();
+      if (proprio.length < 4 || proprio.length > 150 || RUIDO.test(proprio)) continue;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) continue;
+      const gap = topo - r.bottom;
+      if (gap < -4 || gap > 260) continue;
+      if (r.right < p.r.left - 20 || r.left > p.r.right + 20) continue; // tem que estar em cima do vídeo
+      const st = getComputedStyle(el);
+      if (st.visibility === 'hidden' || st.display === 'none') continue;
+      const fonte = parseFloat(st.fontSize) || 14;
+      const nota = gap - fonte * 4 - (/^H[1-6]$/.test(el.tagName) ? 30 : 0) - (+st.fontWeight >= 600 ? 15 : 0);
+      if (!melhor || nota < melhor.nota) melhor = { nota, texto: proprio };
+    }
+    return melhor ? melhor.texto : '';
   }
 
   function lerLinks(area) {
@@ -648,7 +683,7 @@
         if (g.tipo === 'Mapa mental' || document.querySelector('[role=dialog],.modal.show,.modal-open,[aria-modal=true]')) { fecharVisualizador(); await espera(700); }
       }
     }
-    return { itens, janelas, titulo: aula.titulo, materia: aula.materia, aula_url: location.href, curso_url: cursoBase(), achouArea: !!area };
+    return { itens, janelas, titulo: aula.titulo, titulos: aula.titulos, materia: aula.materia, aula_url: location.href, curso_url: cursoBase(), achouArea: !!area };
   }
 
   function clicarProximaAula() {

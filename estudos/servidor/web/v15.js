@@ -249,7 +249,7 @@ rotas.cursos = async (id) => {
     const pl = await api(`cursos/${id}/plano`).catch(() => null);
     if (pl && pl.total) {
       const medidas = pl.aulas_medidas || 0;
-      app.querySelector('.card')?.insertAdjacentHTML('beforeend', `<p class="dica" style="margin:10px 0 0">⏱ <b>${medidas} de ${pl.total}</b> aulas com a duração real do vídeo${medidas < pl.total ? ` — as outras usam a média das aulas medidas da mesma matéria. Para medir todas: na extensão, aba <b>Curso</b>, ligue <b>"Abrir cada aula"</b> e capture o cronograma.` : '.'}</p>`);
+      app.querySelector('.card')?.insertAdjacentHTML('beforeend', `<p class="dica" style="margin:10px 0 0">⏱ <b>${medidas} de ${pl.total}</b> aulas com a duração real do vídeo${medidas < pl.total ? ` — as outras usam a média das aulas medidas da mesma matéria. Para completar: na extensão, aba <b>Curso</b>, clique em <b>🔁 Rever o que falta</b> (abre só as aulas sem duração ou sem PDF).` : '.'}</p>`);
     }
     return;
   }
@@ -317,5 +317,4 @@ rotas.painel = async () => { await _painelSaud(); saudar(); };
 // ---------------- Início (fica no fim: todas as abas já registradas) ----------------
 verificar(); setInterval(verificar, 15000);
 nivelNoMenu(); setInterval(nivelNoMenu, 120000);
-navegar();
 saudar();

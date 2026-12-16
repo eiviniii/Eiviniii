@@ -61,6 +61,8 @@ func registrarRotas(m *http.ServeMux) {
 	registrarV15(m)
 	registrarGoogle(m)
 	registrarResumos(m)
+	registrarDia(m)
+	registrarRever(m)
 }
 
 func responder(w http.ResponseWriter, v any) {
@@ -291,18 +293,32 @@ func aulaPorURL(u string) (id int64, materia, titulo string, semana int) {
 
 func postVincularAula(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		URL      string `json:"url"`
-		Titulo   string `json:"titulo"`
-		Materia  string `json:"materia"`
-		CursoURL string `json:"curso_url"`
+		URL      string   `json:"url"`
+		Titulo   string   `json:"titulo"`
+		Titulos  []string `json:"titulos"` // outros títulos achados na página (acima do vídeo, cabeçalho, aba)
+		Materia  string   `json:"materia"`
+		CursoURL string   `json:"curso_url"`
 	}
 	if err := lerJSON(r, &b); err != nil {
 		falha(w, err, 400)
 		return
 	}
 	id, mat, tit, sem := aulaPorURL(b.URL)
-	if id == 0 {
-		id, mat, tit, sem = aulaPorTitulo(b.Titulo, b.CursoURL)
+	for _, t := range append([]string{b.Titulo}, b.Titulos...) {
+		if id != 0 {
+			break
+		}
+		if strings.TrimSpace(t) != "" {
+			id, mat, tit, sem = aulaPorTitulo(t, b.CursoURL)
+		}
+	}
+	if id == 0 && b.Materia != "" {
+		// "Matéria | Título" como está no cronograma
+		for _, t := range append([]string{b.Titulo}, b.Titulos...) {
+			if id == 0 && strings.TrimSpace(t) != "" {
+				id, mat, tit, sem = aulaPorTitulo(b.Materia+" | "+t, b.CursoURL)
+			}
+		}
 	}
 	if id == 0 {
 		responder(w, map[string]any{"encontrada": false})
@@ -369,7 +385,11 @@ func postEstudada(w http.ResponseWriter, r *http.Request) {
 		falha(w, err, 500)
 		return
 	}
-	responder(w, map[string]any{"ok": true})
+	res := map[string]any{"ok": true}
+	if b.Estudada {
+		res["dia_completo"] = diaCompleto()
+	}
+	responder(w, res)
 }
 
 func postAnotacao(w http.ResponseWriter, r *http.Request) {

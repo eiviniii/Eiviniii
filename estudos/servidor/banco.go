@@ -157,6 +157,18 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 	if _, err := d.Exec(esquemaV15 + esquemaGoogle + esquemaResumos); err != nil {
 		return nil, err
 	}
+	// v1.7.4: resumo do dia (com a transcrição dos vídeos)
+	if _, err := d.Exec(esquemaDia); err != nil {
+		return nil, err
+	}
+	for _, c := range [][3]string{{"resumos", "dia", "TEXT"}, {"resumos", "usar_videos", "INTEGER DEFAULT 0"}, {"resumos", "etapa", "TEXT"}, {"aulas", "sem_material", "INTEGER DEFAULT 0"}} {
+		d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+c[0]+`') WHERE name=?`, c[1]).Scan(&tem)
+		if tem == 0 {
+			if _, err := d.Exec(`ALTER TABLE ` + c[0] + ` ADD COLUMN ` + c[1] + ` ` + c[2]); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// v1.7.3: modelo de estilo que é um PDF de "Meus materiais" (aponta para o arquivo, sem copiar)
 	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('modelos_estilo') WHERE name='arquivo_id'`).Scan(&tem)
 	if tem == 0 {

@@ -32,3 +32,16 @@ func TestModelosEAnotacoes(t *testing.T) {
 		t.Fatalf("anotações: %q", n)
 	}
 }
+
+func TestTranscricaoSuspeita(t *testing.T) {
+	inventada := strings.Repeat("o mandado de segurança coletivo caiu na prova ", 30)
+	if !transcricaoSuspeita(inventada, 20) {
+		t.Fatal("texto enorme para 20 s deveria ser suspeito")
+	}
+	if transcricaoSuspeita(inventada, 600) {
+		t.Fatal("o mesmo texto em 10 min é normal")
+	}
+	if !transcricaoSuspeita("Não foi enviado ou anexado nenhum conteúdo em áudio para transcrição.", 600) {
+		t.Fatal("resposta de quem não recebeu o áudio")
+	}
+}

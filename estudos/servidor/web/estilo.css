@@ -260,3 +260,4 @@ table.rem td.num{text-align:right;white-space:nowrap;color:#16a34a}
 .cal-dia.plano{background:color-mix(in srgb,var(--pri) 8%,transparent);border:1px solid var(--borda)}
 .cal-dia.revisao{background:color-mix(in srgb,#12b886 10%,transparent);border:1px solid var(--borda)}
 .cal-google{border-left:4px solid var(--pri)}
+.dia-aula{padding:5px 0;border-bottom:1px dashed rgba(128,128,128,.25)}

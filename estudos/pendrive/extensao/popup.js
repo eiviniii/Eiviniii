@@ -26,7 +26,7 @@ async function iniciar() {
   enviar({ tipo: 'status' }).then((st) => { if (st?.endereco) servidorURL = st.endereco; }).catch(() => {});
   $('#abrir').onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL }); };
 
-  try { await enviar({ tipo: 'status' }); $('#st').innerHTML = '<span class="ponto on"></span> pendrive conectado'; carregarHoje(); window.depoisDeConectar?.(); }
+  try { await enviar({ tipo: 'status' }); $('#st').innerHTML = '<span class="ponto on"></span> pendrive conectado'; carregarHoje(); mostrarFaltando(); window.depoisDeConectar?.(); }
   catch { $('#st').innerHTML = '<span class="ponto off"></span> desligado — rode INICIAR-ESTUDOS'; }
   document.querySelectorAll('[data-ir]').forEach((a) => { a.onclick = (e) => { e.preventDefault(); chrome.tabs.create({ url: servidorURL + '/' + a.dataset.ir }); }; });
   document.querySelectorAll('nav button').forEach((b) => { b.onclick = () => trocarAba(b.dataset.aba); });
@@ -162,6 +162,23 @@ enviar({ tipo: 'statusCaptura' }).then((st) => {
   if (c.status === 'parada' || c.status === 'erro' || c.status === 'rodando') mostrarCapturaParada(c);
 }).catch(() => {});
 
+// quantas aulas ainda estão sem duração ou sem PDF (para o botão "Rever o que falta")
+async function mostrarFaltando() {
+  const f = await enviar({ tipo: 'faltando' }).catch(() => null);
+  if (!f || !f.total) return;
+  $('#faltaInfo').innerHTML = f.faltam
+    ? `Faltam <b>${f.faltam}</b> de ${f.total} aulas: <b>${f.sem_tempo}</b> sem a duração do vídeo e <b>${f.sem_pdf}</b> sem PDF. O botão abre só essas (aula sem material no site é pulada).`
+    : `<span class="ok">✔ Todas as ${f.total} aulas já têm duração e PDF.</span>`;
+}
+
+$('#bRever').onclick = () => ocupado($('#bRever'), async () => {
+  const st = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
+  if (st?.emAndamento) return mostrarCapturaEmAndamento(st);
+  mostrar('Revendo o cronograma: abrindo só as aulas que estão sem duração ou sem PDF… Não mexa nesta aba; se a janelinha fechar, continua e avisamos no fim. Abra esta janelinha na página do curso (onde aparecem as semanas).');
+  const r = await enviar({ tipo: 'cronograma', rever: true, todas: true, baixar: true, nomeCurso: $('#nomeCurso').value.trim() });
+  if (r.emAndamento) return mostrarCapturaEmAndamento({ ...r, captura: (await enviar({ tipo: 'statusCaptura' }).catch(() => ({})))?.captura });
+});
+
 $('#bCrono').onclick = () => ocupado($('#bCrono'), async () => {
   const st = await enviar({ tipo: 'statusCaptura' }).catch(() => null);
   if (st?.emAndamento) return mostrarCapturaEmAndamento(st);
@@ -210,9 +227,13 @@ $('#interceptar').onchange = async () => {
 
 function atualizarGravar(g) {
   const b = $('#bGravar');
-  if (!g) { b.textContent = '⏺ Gravar aula'; b.className = ''; return; }
+  if (!g) { b.textContent = '⏺ Gravar aula'; b.className = ''; $('#gravAula')?.remove(); return; }
   const txt = { esperando: '⏹ Parar (esperando o play)', pausado: '⏹ Parar (pausado)', gravando: `⏹ Parar gravação (${Math.round((Date.now() - g.inicio) / 60000)} min)` }[g.status] || '⏹ Parar gravação';
   b.textContent = txt; b.className = 'rec';
+  // mostra a qual aula do cronograma a gravação ficou ligada
+  let el = $('#gravAula');
+  if (!el) { b.insertAdjacentHTML('afterend', '<div class="dica" id="gravAula"></div>'); el = $('#gravAula'); }
+  el.innerHTML = g.status === 'esperando' && !g.titulo ? '' : g.aula_id ? `🔗 Ligada à aula: <b>${esc(g.titulo || '')}</b>` : g.titulo ? `⚠️ Não achei "<b>${esc(g.titulo)}</b>" no cronograma — o vídeo fica salvo, mas sem aula. Capture o cronograma do curso primeiro.` : '';
 }
 chrome.storage.local.get('gravOpc').then(({ gravOpc = {} }) => {
   if (gravOpc.concluir === false) $('#gravConcluir').checked = false;

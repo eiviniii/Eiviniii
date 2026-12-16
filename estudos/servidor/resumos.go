@@ -258,10 +258,46 @@ func delModeloEstilo(w http.ResponseWriter, r *http.Request) {
 
 // anexo: um arquivo enviado à IA junto com o pedido
 type anexo struct {
-	rotulo string // texto que vai antes do arquivo
-	mime   string // application/pdf, image/png...
-	dados  []byte
-	texto  string // quando não dá para mandar o arquivo (grande demais), vai o texto
+	rotulo  string // texto que vai antes do arquivo
+	mime    string // application/pdf, image/png...
+	dados   []byte
+	texto   string // quando não dá para mandar o arquivo (grande demais), vai o texto
+	caminho string // arquivo de origem (para trocar pelo texto se o pedido ficar grande demais)
+}
+
+// caberNoPedido troca os PDFs maiores pelo texto deles até o total de arquivos caber no limite
+// do pedido (Claude: 32 MB por pedido; Gemini: 20 MB), contando o aumento do base64.
+func caberNoPedido(anexos []anexo, limite int) []anexo {
+	total := func() (t int) {
+		for _, a := range anexos {
+			t += len(a.dados)
+		}
+		return
+	}
+	for total() > limite {
+		maior := -1
+		for i, a := range anexos {
+			if a.dados != nil && (maior < 0 || len(a.dados) > len(anexos[maior].dados)) {
+				maior = i
+			}
+		}
+		if maior < 0 {
+			break
+		}
+		a := &anexos[maior]
+		texto := ""
+		if a.caminho != "" && a.mime == "application/pdf" {
+			texto = extrairTexto(a.caminho)
+		}
+		if strings.TrimSpace(texto) == "" {
+			texto = "(arquivo grande demais para enviar junto; sem texto legível)"
+		}
+		a.dados, a.mime, a.texto = nil, "", cortar(texto, 150000)
+		if a.rotulo != "" {
+			a.rotulo += " — só o texto"
+		}
+	}
+	return anexos
 }
 
 const (
@@ -309,7 +345,7 @@ func anexosModelos(materia string) []anexo {
 		rot := "MODELO DE ESTILO (" + m.nome + ")"
 		if total+len(dados) <= limiteModelos {
 			total += len(dados)
-			out = append(out, anexo{rotulo: rot, mime: extModelo[strings.ToLower(filepath.Ext(m.caminho))], dados: dados})
+			out = append(out, anexo{rotulo: rot, mime: extModelo[strings.ToLower(filepath.Ext(m.caminho))], dados: dados, caminho: cam})
 			continue
 		}
 		if !strings.EqualFold(filepath.Ext(cam), ".pdf") {
@@ -398,7 +434,7 @@ func postAnalisarEstilo(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- resumos
 
 func getResumos(w http.ResponseWriter, r *http.Request) {
-	l, err := linhas(db.Query(`SELECT id,titulo,materia,arquivo_id,caminho,status,erro,pedido,provedor,modelo,custo,automatico,criado_em,inicio_em,pronto_em,
+	l, err := linhas(db.Query(`SELECT id,titulo,materia,arquivo_id,caminho,status,erro,pedido,provedor,modelo,custo,automatico,criado_em,inicio_em,pronto_em,COALESCE(dia,'') AS dia,COALESCE(etapa,'') AS etapa,
 		length(COALESCE(html,'')) AS tamanho FROM resumos ORDER BY id DESC LIMIT 500`))
 	if err != nil {
 		falha(w, err, 500)
@@ -530,6 +566,12 @@ func gerarResumo(id int64) (html, provedor, modelo, custo string, err error) {
 		Scan(&titulo, &materia, &caminho, &pedido, &arquivoID); err != nil {
 		return
 	}
+	var dia string
+	var usarVideos int
+	db.QueryRow(`SELECT COALESCE(dia,''),COALESCE(usar_videos,0) FROM resumos WHERE id=?`, id).Scan(&dia, &usarVideos)
+	if dia != "" {
+		return gerarResumoDia(id, dia, usarVideos == 1, pedido)
+	}
 	provedor = provedorResumo()
 	if provedor == "gemini" && getConfig("gemini_chave") == "" {
 		err = fmt.Errorf("configure a chave do Gemini (grátis) em Configurações, ou a do Claude na aba Resumos")
@@ -583,7 +625,7 @@ func anexoMaterial(caminho string, arquivoID int64) (anexo, error) {
 		return anexo{}, fmt.Errorf("não encontrei o PDF do material (%s)", caminho)
 	}
 	if len(dados) <= limitePDF {
-		return anexo{mime: "application/pdf", dados: dados}, nil
+		return anexo{mime: "application/pdf", dados: dados, caminho: cam}, nil
 	}
 	var texto string
 	db.QueryRow(`SELECT COALESCE(texto,'') FROM arquivos_fts WHERE rowid=?`, arquivoID).Scan(&texto)
@@ -624,8 +666,10 @@ func escHTML(s string) string {
 // Devolve o texto e, no Claude, quanto custou.
 func chamarIAResumo(sistema string, anexos []anexo, pedido string, maxTokens int64, limite time.Duration) (string, string, error) {
 	if provedorResumo() == "claude" {
+		anexos = caberNoPedido(anexos, 22<<20)
 		return chamarClaude(getConfig("claude_chave"), modeloClaude(), sistema, anexos, pedido, maxTokens, limite)
 	}
+	anexos = caberNoPedido(anexos, 14<<20)
 	var partes []parteIA
 	for _, a := range anexos {
 		if a.rotulo != "" {

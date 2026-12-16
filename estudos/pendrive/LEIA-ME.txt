@@ -145,8 +145,25 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
-12) NOVIDADES DA VERSAO 1.7 (ate 1.7.3)
+12) NOVIDADES DA VERSAO 1.7 (ate 1.7.4)
 ----------------------------------------------------------
+1.7.4 ......... RESUMO DO DIA: terminou as aulas do dia? Aba Resumos,
+                cartao "Resumo do dia" (ou o aviso que aparece quando
+                a ultima aula do dia e concluida). A IA junta tudo do
+                dia numa revisao so, no seu estilo:
+                - o que o professor FALOU nos videos gravados (o audio
+                  vai para o Gemini, gratis, que transcreve; a
+                  transcricao fica guardada e nao e enviada de novo;
+                  video sem fala e ignorado);
+                - os PDFs das aulas e as suas anotacoes.
+                Precisa da chave gratis do Gemini (Configuracoes).
+1.7.4 ......... REVER O QUE FALTA: extensao, aba Curso, botao
+                "Rever o que falta". Abre de novo SO as aulas sem a
+                duracao do video ou sem PDF; pula as semanas completas
+                e as aulas que nao tem material no site.
+1.7.4 ......... GRAVADOR liga a aula pelo TITULO QUE FICA ACIMA DO
+                VIDEO (nao mais pelo titulo da aba do navegador). O
+                popup mostra a qual aula a gravacao ficou ligada.
 1.7.3 ......... GRAVADOR DE AULA segue o player:
                 - grava SO o quadro do video (sem o resto do site,
                   sem o mouse, sem PDF aberto na frente; nao precisa

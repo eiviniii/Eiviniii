@@ -178,6 +178,7 @@ function desenharResumos(l) {
       <div style="flex:1;min-width:0"><b>${esc(r.titulo)}</b> <span class="tag">${esc(r.materia || '')}</span>${r.automatico ? ' <span class="tag" title="Feito sozinho quando o PDF chegou">auto</span>' : ''}
         <div class="dica">${txt}${min !== null ? ` há ${min} min (um PDF grande leva de 2 a 10 min)` : ''}${r.status === 'pronto' ? ` · ${esc(r.modelo || '')} · ${esc(r.custo || '')} · ${fmtData(r.pronto_em)}` : ''}
         ${r.pedido ? ` · pedido: “${esc(r.pedido)}”` : ''}</div>
+        ${r.etapa && r.status !== 'erro' ? `<div class="dica" style="${r.etapa.startsWith('⚠️') ? 'color:#e8590c' : ''}">${r.status === 'gerando' ? '⏳ ' : ''}${esc(r.etapa)}</div>` : ''}
         ${r.status === 'erro' ? `<div class="dica" style="color:#e03131">${esc(r.erro || '')}</div>` : ''}</div>
       <div class="linha" style="flex:none">
         ${r.status === 'pronto' ? `<a class="btn pri peq" href="/resumo/${r.id}" target="_blank">📖 Abrir</a><button class="btn peq" onclick="pdfResumo(${r.id})">🖨️ PDF</button>` : ''}
