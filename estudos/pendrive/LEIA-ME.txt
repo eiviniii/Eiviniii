@@ -145,8 +145,32 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
-12) NOVIDADES DA VERSAO 1.7 (e 1.7.1)
+12) NOVIDADES DA VERSAO 1.7 (ate 1.7.3)
 ----------------------------------------------------------
+1.7.3 ......... GRAVADOR DE AULA segue o player:
+                - grava SO o quadro do video (sem o resto do site,
+                  sem o mouse, sem PDF aberto na frente; nao precisa
+                  de tela cheia), na resolucao original do video;
+                - clique 1 vez em "Gravar aula": ele comeca quando
+                  o video da play, pausa junto quando voce pausa e
+                  termina quando o video acaba;
+                - quando a aula acaba, ela e marcada como ESTUDADA
+                  sozinha e o gravador ja fica esperando a proxima;
+                - selo no icone: |>? esperando  REC gravando  || pausado.
+1.7.3 ......... CAPTURA mais rapida: primeiro le o cronograma inteiro,
+                depois abre as aulas (duracao + PDFs). Cada aula leva
+                cerca de metade do tempo de antes.
+1.7.3 ......... PDFs e videos vao para a AULA CERTA do cronograma
+                (tambem pelo "Baixar materiais desta aula" e pelo
+                "Salvar o que esta aberto").
+1.7.3 ......... TEMPO DE AULA POR DIA: na pagina do curso, ao lado de
+                cada dia (e de cada semana) aparece o total de aula e
+                quanto ainda falta; diminui conforme voce assiste.
+1.7.3 ......... RESUMOS NO SEU ESTILO: na aba Resumos, os PDFs de
+                "Meus materiais" podem virar modelo de estilo (botao
+                "Usar estes como base do meu estilo"). Ate 6 modelos
+                por resumo, os da mesma materia primeiro, e as suas
+                ANOTACOES da aula/materia entram no resumo.
 1.7.2 ......... CAPTURA DO CRONOGRAMA mais forte (layout novo do Prodez):
                 - roda sozinha em segundo plano e guarda o progresso
                   a cada semana;

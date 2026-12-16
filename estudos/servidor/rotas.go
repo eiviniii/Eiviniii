@@ -289,18 +289,6 @@ func aulaPorURL(u string) (id int64, materia, titulo string, semana int) {
 	return
 }
 
-// aulaPorTitulo: no Prodez o cronograma não tem o link da aula, então liga pelo título.
-func aulaPorTitulo(titulo, cursoURL string) (id int64, materia, tit string, semana int) {
-	t := strings.TrimSpace(titulo)
-	if t == "" {
-		return
-	}
-	db.QueryRow(`SELECT a.id,COALESCE(a.materia,''),COALESCE(a.titulo,''),COALESCE(a.semana,0) FROM aulas a JOIN cursos c ON c.id=a.curso_id
-		WHERE (lower(a.titulo)=lower(?) OR lower(a.titulo) LIKE '%| '||lower(?))
-		ORDER BY (c.url=?) DESC, a.estudada_em IS NULL DESC, a.semana LIMIT 1`, t, t, cursoURL).Scan(&id, &materia, &tit, &semana)
-	return
-}
-
 func postVincularAula(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		URL      string `json:"url"`
@@ -677,13 +665,15 @@ func getCalendario(w http.ResponseWriter, r *http.Request) {
 
 func postVideoIniciar(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Materia string `json:"materia"`
-		Titulo  string `json:"titulo"`
-		AulaURL string `json:"aula_url"`
-		Ext     string `json:"ext"`
+		Materia  string `json:"materia"`
+		Titulo   string `json:"titulo"`
+		AulaURL  string `json:"aula_url"`
+		Ext      string `json:"ext"`
+		AulaID   int64  `json:"aula_id"`
+		CursoURL string `json:"curso_url"`
 	}
 	lerJSON(r, &b)
-	aulaID, mat, tit, _ := aulaPorURL(b.AulaURL)
+	aulaID, mat, tit, _ := acharAula(b.AulaID, b.AulaURL, b.Titulo, b.CursoURL)
 	if b.Materia == "" {
 		b.Materia = mat
 	}
@@ -718,7 +708,7 @@ func postVideoIniciar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, _ := res.LastInsertId()
-	responder(w, map[string]any{"ok": true, "id": id, "caminho": filepath.ToSlash(rel)})
+	responder(w, map[string]any{"ok": true, "id": id, "caminho": filepath.ToSlash(rel), "aula_id": aula, "materia": b.Materia, "titulo": b.Titulo})
 }
 
 func caminhoVideo(id string) (string, error) {

@@ -3,13 +3,14 @@ module estudos
 go 1.26.0
 
 require (
+	github.com/anthropics/anthropic-sdk-go/v2 v2.22.0
 	github.com/ledongthuc/pdf v0.0.0-20261209143936-5d80f2d4399e
 	github.com/pdfcpu/pdfcpu v0.16.4
+	golang.org/x/text v0.43.0
 	modernc.org/sqlite v1.64.0
 )
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.22.0 // indirect
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/buger/jsonparser v1.1.2 // indirect
 	github.com/clipperhouse/uax29/v2 v2.7.0 // indirect
@@ -40,7 +41,6 @@ require (
 	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect

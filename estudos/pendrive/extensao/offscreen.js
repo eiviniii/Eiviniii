@@ -1,38 +1,88 @@
-// Documento invisível que grava a aba (vídeo + áudio) e manda os pedaços direto para o pendrive.
-let gravador = null, stream = null, audioCtx = null;
-let fila = Promise.resolve();
-let estado = null; // { id, servidor, inicio, offsetDuracao, primeiro }
+// Documento invisível que grava a ABA (usado quando o vídeo não pode ser gravado direto do player).
+// Grava só o pedaço da tela onde está o player (recorte) e acompanha play/pausa/fim do vídeo.
+let stream = null, audioCtx = null, saida = null; // captura da aba (fica aberta entre uma aula e outra)
+let gravador = null, fila = Promise.resolve();
+let estado = null; // arquivo atual: { id, servidor, ativoMs, desde, offsetDuracao, primeiro, bytes }
+let recorte = null; // { x, y, w, h, vw, vh } em pixels da página (o player)
+let opcoes = {};
 
 chrome.runtime.onMessage.addListener((msg, _r, responder) => {
   if (msg.alvo !== 'offscreen') return false;
-  if (msg.tipo === 'iniciar') iniciar(msg).then(responder, (e) => responder({ ok: false, erro: e.message }));
-  else if (msg.tipo === 'parar') parar().then(responder, (e) => responder({ ok: false, erro: e.message }));
+  const f = { iniciar, parar: pararTudo, controle, recorte: (m) => { recorte = m.recorte; return { ok: true }; } }[msg.tipo];
+  if (!f) return false;
+  Promise.resolve(f(msg)).then(responder, (e) => responder({ ok: false, erro: e.message }));
   return true;
 });
 
-async function iniciar({ streamId, servidor, meta, qualidade = 'media' }) {
-  if (gravador) throw new Error('Já existe uma gravação em andamento');
+async function iniciar({ streamId, servidor, meta, qualidade = 'media', armado = false, recorte: rec = null }) {
+  if (stream) throw new Error('Já existe uma gravação em andamento');
   const alturas = { baixa: 480, media: 720, alta: 1080 };
+  opcoes = { servidor, qualidade };
+  recorte = rec;
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId } },
-    video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxHeight: alturas[qualidade] || 720, maxWidth: 1920, maxFrameRate: 30 } },
+    video: { mandatory: { chromeMediaSource: 'tab', chromeMediaSourceId: streamId, maxHeight: Math.max(1080, alturas[qualidade] || 720), maxWidth: 3840, maxFrameRate: 30 } },
   });
   // a captura silencia a aba: devolve o som para você continuar ouvindo a aula
   audioCtx = new AudioContext();
   audioCtx.createMediaStreamSource(stream).connect(audioCtx.destination);
+  saida = new MediaStream([recortar(stream.getVideoTracks()[0]), ...stream.getAudioTracks()]);
+  stream.getVideoTracks()[0].addEventListener('ended', () => pararTudo()); // aba fechada
+  if (!armado) await comecarArquivo(meta);
+  return { ok: true };
+}
 
-  const r = await fetch(servidor + '/api/videos/iniciar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...meta, ext: '.webm' }) });
+// recorta cada quadro da aba para ficar só o player (sem o resto do site)
+function recortar(track) {
+  if (typeof MediaStreamTrackProcessor === 'undefined' || typeof MediaStreamTrackGenerator === 'undefined') return track;
+  const proc = new MediaStreamTrackProcessor({ track });
+  const ger = new MediaStreamTrackGenerator({ kind: 'video' });
+  let fixo = null;
+  const par = (n) => Math.max(2, Math.floor(n / 2) * 2);
+  proc.readable.pipeThrough(new TransformStream({
+    transform(frame, ctl) {
+      const r = recorte;
+      if (!r || !r.vw || !r.w) return ctl.enqueue(frame);
+      const W = frame.codedWidth, H = frame.codedHeight, ex = W / r.vw, ey = H / (r.vh || r.vw * H / W);
+      const x = par(Math.max(0, r.x * ex)), y = par(Math.max(0, r.y * ey));
+      const w = par(Math.min(W - x, r.w * ex)), h = par(Math.min(H - y, r.h * ey));
+      if (w < 64 || h < 64) return ctl.enqueue(frame);
+      fixo = fixo || { w, h };
+      try {
+        const novo = new VideoFrame(frame, { visibleRect: { x, y, width: w, height: h }, displayWidth: fixo.w, displayHeight: fixo.h });
+        frame.close();
+        ctl.enqueue(novo);
+      } catch { ctl.enqueue(frame); }
+    },
+  })).pipeTo(ger.writable).catch(() => {});
+  return ger;
+}
+
+async function comecarArquivo(meta) {
+  if (gravador) return;
+  const r = await fetch(opcoes.servidor + '/api/videos/iniciar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...meta, ext: '.webm' }) });
   const d = await r.json();
   if (!r.ok) throw new Error(d.erro || 'servidor recusou');
-  estado = { id: d.id, servidor, inicio: performance.now(), offsetDuracao: -1, primeiro: true, bytes: 0 };
-
+  estado = { id: d.id, servidor: opcoes.servidor, ativoMs: 0, desde: performance.now(), offsetDuracao: -1, primeiro: true, bytes: 0, aula_id: d.aula_id };
   const tipo = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
-  const bits = { baixa: 600e3, media: 1.2e6, alta: 2.5e6 }[qualidade] || 1.2e6; // aula = pouca mudança na tela, economiza pendrive
-  gravador = new MediaRecorder(stream, { mimeType: tipo, videoBitsPerSecond: bits, audioBitsPerSecond: 96e3 });
+  const bits = { baixa: 700e3, media: 1.5e6, alta: 3e6 }[opcoes.qualidade] || 1.5e6;
+  gravador = new MediaRecorder(saida, { mimeType: tipo, videoBitsPerSecond: bits, audioBitsPerSecond: 128e3 });
   gravador.ondataavailable = (e) => { if (e.data.size) enfileirar(e.data); };
-  stream.getVideoTracks()[0].addEventListener('ended', () => parar()); // aba fechada / navegou
   gravador.start(4000);
-  return { ok: true, id: d.id, caminho: d.caminho };
+}
+
+// play / pausa / fim do vídeo (avisados pela página)
+async function controle({ acao, meta }) {
+  if (!stream) return { ok: false };
+  if (acao === 'play') {
+    if (!gravador) await comecarArquivo(meta);
+    else if (gravador.state === 'paused') { gravador.resume(); estado.desde = performance.now(); }
+  } else if (acao === 'pausa') {
+    if (gravador?.state === 'recording') { gravador.pause(); estado.ativoMs += performance.now() - estado.desde; estado.desde = 0; }
+  } else if (acao === 'fim') {
+    return fecharArquivo(true);
+  }
+  return { ok: true, estado: gravador?.state || 'esperando' };
 }
 
 function enfileirar(blob) {
@@ -41,8 +91,7 @@ function enfileirar(blob) {
     let corpo = blob;
     if (st.primeiro) {
       st.primeiro = false;
-      const buf = new Uint8Array(await blob.arrayBuffer());
-      const p = inserirDuracao(buf);
+      const p = inserirDuracao(new Uint8Array(await blob.arrayBuffer()));
       if (p) { corpo = p.bytes; st.offsetDuracao = p.offset; }
     }
     for (let tentativa = 0; tentativa < 3; tentativa++) {
@@ -55,66 +104,29 @@ function enfileirar(blob) {
   });
 }
 
-async function parar() {
+async function fecharArquivo(acabou = false) {
   if (!gravador) return { ok: true };
-  const st = estado;
-  const g = gravador;
+  const st = estado, g = gravador;
   gravador = null;
-  if (g.state !== 'inactive') {
-    await new Promise((ok) => { g.onstop = ok; g.stop(); });
-  }
-  stream?.getTracks().forEach((t) => t.stop());
-  audioCtx?.close();
+  if (g.state !== 'inactive') await new Promise((ok) => { g.onstop = ok; g.stop(); });
+  if (st.desde) st.ativoMs += performance.now() - st.desde;
   await fila;
-  const duracaoMs = performance.now() - st.inicio;
   await fetch(`${st.servidor}/api/videos/${st.id}/fim`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ duracao_ms: duracaoMs, offset: st.offsetDuracao }),
+    body: JSON.stringify({ duracao_ms: st.ativoMs, offset: st.offsetDuracao }),
   }).catch(() => {});
-  const min = Math.round(duracaoMs / 60000);
-  chrome.runtime.sendMessage({ tipo: 'gravacaoTerminou', info: `${min} min · ${(st.bytes / 1e6).toFixed(0)} MB` });
+  const min = Math.round(st.ativoMs / 60000);
+  chrome.runtime.sendMessage({ tipo: 'arquivoGravado', acabou, videoId: st.id, aula_id: st.aula_id, minutos: min, info: `${min} min · ${(st.bytes / 1e6).toFixed(0)} MB` }).catch(() => {});
   estado = null;
   return { ok: true, minutos: min };
 }
 
-// O WebM do MediaRecorder sai sem "Duration", e aí o player não deixa avançar/voltar.
-// Inserimos um campo Duration vazio no cabeçalho; no fim o servidor grava o valor real nesse lugar.
-function inserirDuracao(buf) {
-  const lerVint = (p, comMarca) => {
-    const b = buf[p]; let len = 1, mask = 0x80;
-    while (len <= 8 && !(b & mask)) { len++; mask >>= 1; }
-    let v = comMarca ? b : b & (mask - 1);
-    for (let i = 1; i < len; i++) v = v * 256 + buf[p + i];
-    return { v, len };
-  };
-  try {
-    let p = 0;
-    const ebml = lerVint(p, true); p += ebml.len;
-    const ebmlTam = lerVint(p); p += ebmlTam.len + ebmlTam.v;
-    const seg = lerVint(p, true); if (seg.v !== 0x18538067) return null; p += seg.len;
-    const segTam = lerVint(p); p += segTam.len;
-    while (p < buf.length - 8) {
-      const id = lerVint(p, true);
-      const tam = lerVint(p + id.len);
-      const inicioDados = p + id.len + tam.len;
-      if (id.v === 0x1549a966) { // Info
-        const novo = tam.v + 11;
-        if (novo >= 2 ** (7 * tam.len) - 1) return null;
-        const elemento = new Uint8Array(11);
-        elemento.set([0x44, 0x89, 0x88]); // ID Duration, tamanho 8 (float64), valor 0
-        const saida = new Uint8Array(buf.length + 11);
-        saida.set(buf.subarray(0, inicioDados));
-        // reescreve o tamanho do Info com o mesmo número de bytes
-        let v = novo;
-        for (let i = tam.len - 1; i >= 0; i--) { saida[p + id.len + i] = v & 0xff; v = Math.floor(v / 256); }
-        saida[p + id.len] |= 0x80 >> (tam.len - 1);
-        saida.set(elemento, inicioDados);
-        saida.set(buf.subarray(inicioDados), inicioDados + 11);
-        return { bytes: saida, offset: inicioDados + 3 };
-      }
-      if (id.v === 0x1f43b675) return null; // chegou nos Clusters sem achar Info
-      p = inicioDados + tam.v;
-    }
-  } catch {}
-  return null;
+async function pararTudo() {
+  const r = await fecharArquivo(false);
+  stream?.getTracks().forEach((t) => t.stop());
+  saida?.getTracks().forEach((t) => t.stop());
+  audioCtx?.close().catch(() => {});
+  stream = saida = audioCtx = null;
+  chrome.runtime.sendMessage({ tipo: 'gravacaoTerminou' }).catch(() => {});
+  return r;
 }

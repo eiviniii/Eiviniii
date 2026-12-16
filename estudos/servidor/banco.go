@@ -157,6 +157,13 @@ func abrirBanco(caminho string) (*sql.DB, error) {
 	if _, err := d.Exec(esquemaV15 + esquemaGoogle + esquemaResumos); err != nil {
 		return nil, err
 	}
+	// v1.7.3: modelo de estilo que é um PDF de "Meus materiais" (aponta para o arquivo, sem copiar)
+	d.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('modelos_estilo') WHERE name='arquivo_id'`).Scan(&tem)
+	if tem == 0 {
+		if _, err := d.Exec(`ALTER TABLE modelos_estilo ADD COLUMN arquivo_id INTEGER`); err != nil {
+			return nil, err
+		}
+	}
 	return d, nil
 }
 

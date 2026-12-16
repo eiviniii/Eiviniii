@@ -10,6 +10,8 @@ rotas.resumos = async () => {
   const pdfs = arqs.filter((f) => /\.pdf$/i.test(f.caminho || ''));
   const mats = [...new Set(pdfs.map((f) => f.materia))].sort();
   const semIA = !est.gemini_ok && !est.claude_ok;
+  const jaModelo = new Set(est.modelos.map((m) => m.arquivo_id).filter(Boolean));
+  const meusFora = arqs.filter((f) => f.origem === 'meu' && /\.(pdf|png|jpe?g|webp)$/i.test(f.caminho || '') && !jaModelo.has(f.id));
   app.innerHTML = `<div class="res-hero">
     <div><h1>✨ Resumos no meu estilo</h1>
     <p>Mostre como você gosta de estudar (um resumo, um mapa, um print) e a IA recria os seus materiais do Prodez — ou os que você subir — <b>desse mesmo jeito</b>: visual, didático e completo. Dá para ler na tela ou salvar em PDF.</p>
@@ -19,9 +21,13 @@ rotas.resumos = async () => {
   <div class="duas">
     <div class="card"><h2>🎨 1. Meu estilo</h2>
       <p class="dica">Suba <b>modelos</b> de material no estilo que você gosta (PDF ou print). A IA imita as cores, as caixas, as tabelas e o jeito de explicar — sem copiar o conteúdo deles.</p>
-      <div class="res-modelos">${est.modelos.map((m) => `<span class="res-modelo">${/\.pdf$/i.test(m.nome) ? '📄' : '🖼️'} <a href="${url(m.caminho)}" target="_blank">${esc(m.nome)}</a>
+      <div class="res-modelos">${est.modelos.map((m) => `<span class="res-modelo">${/\.pdf$/i.test(m.nome) ? '📄' : '🖼️'} <a href="${url(m.caminho)}" target="_blank">${esc(m.nome)}</a>${m.arquivo_id ? ' <span class="dica" title="Está em Meus materiais">📚</span>' : ''}
         <button title="Tirar este modelo" onclick="apagarModeloEstilo(${m.id})">✕</button></span>`).join('') || '<span class="dica">Nenhum modelo ainda.</span>'}</div>
-      <div class="soltar" id="soltarModelo">📥 Arraste aqui seus modelos ou <b>clique para escolher</b><br><span class="dica">PDF, PNG ou JPG · os 3 mais recentes são usados</span></div>
+      <div class="soltar" id="soltarModelo">📥 Arraste aqui seus modelos ou <b>clique para escolher</b><br><span class="dica">PDF, PNG ou JPG · até 6 por resumo (os da mesma matéria primeiro)</span></div>
+      ${meusFora.length ? `<div class="aviso" style="margin-top:10px">📚 Você tem <b>${meusFora.length}</b> material(is) em <b>Meus materiais</b> que ainda não são modelo de estilo:
+        <div style="margin:6px 0">${meusFora.map((f) => `<label style="display:block;font-weight:normal"><input type="checkbox" class="meuModelo" value="${f.id}" checked> ${esc(f.nome)} <span class="dica">${esc(f.materia || '')}</span></label>`).join('')}</div>
+        <button class="btn pri peq" id="bUsarMeus">✅ Usar estes como base do meu estilo</button></div>` : ''}
+      <p class="dica">✍️ As <b>anotações</b> que você fez na aula e na matéria entram sozinhas no resumo, numa caixa “Minha anotação”.</p>
       <input type="file" id="arqModelo" accept=".pdf,.png,.jpg,.jpeg,.webp" multiple hidden>
       <label style="margin-top:12px">Como você gosta de estudar? <span class="dica">(opcional, ajuda muito)</span>
         <textarea id="estDesc" rows="3" placeholder="Ex.: muitas tabelas comparativas, cores azul e laranja, caixas de 'cai na prova', mnemônicos, frases curtas, mapa mental no fim…">${esc(est.descricao)}</textarea></label>
@@ -101,6 +107,13 @@ rotas.resumos = async () => {
   };
 
   // --- estilo
+  if ($('#bUsarMeus')) $('#bUsarMeus').onclick = async () => {
+    const ids = [...document.querySelectorAll('.meuModelo:checked')].map((c) => +c.value);
+    if (!ids.length) return;
+    await api('estilo', { json: { estilo_descricao: $('#estDesc').value, estilo_guia: $('#estGuia').value } });
+    await api('estilo/modelos/meus', { json: { ids } });
+    rotas.resumos();
+  };
   const soltar = $('#soltarModelo'), inp = $('#arqModelo');
   soltar.onclick = () => inp.click();
   inp.onchange = () => enviarModelos([...inp.files]);

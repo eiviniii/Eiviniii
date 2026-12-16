@@ -182,7 +182,7 @@ async function cursoDetalhe(id) {
   aulas.forEach((a) => ((semanas[a.semana || 0] ??= {})[a.dia || 'Sem dia'] ??= []).push(a));
   aulas.forEach((a) => { a.feita = !!(a.estudada_em || a.concluida); });
   const feitas = aulas.filter((a) => a.feita).length;
-  aulas.forEach((a) => { a.data = pl.datas[a.id]; a.atrasada = !a.feita && a.data && a.data < hojeStr; a.deHoje = a.data === hojeStr; });
+  aulas.forEach((a) => { a.min = (pl.minutos || {})[a.id] || a.duracao_min || 0; a.data = pl.datas[a.id]; a.atrasada = !a.feita && a.data && a.data < hojeStr; a.deHoje = a.data === hojeStr; });
   // abre a semana de hoje (e a primeira com aula atrasada)
   const semanaAtual = aulas.find((a) => a.atrasada)?.semana ?? (pl.semana_atual > 0 ? pl.semana_atual : aulas.find((a) => !a.feita && a.semana)?.semana);
   app.innerHTML = `<p><a href="#/cursos">← Cursos</a></p>
@@ -201,9 +201,9 @@ async function cursoDetalhe(id) {
     const total = Object.values(dias).flat();
     const atras = total.filter((a) => a.atrasada).length;
     return `<details class="semana" ${+s === semanaAtual || atras || +s === pl.semana_atual ? 'open' : ''}><summary>${+s ? 'Semana ' + s : 'Extras e bônus'}
-      <span class="tag">${total.filter((a) => a.feita).length}/${total.length}</span>${atras ? `<span class="tag t-dif">${atras} acumuladas</span>` : ''}${+s === pl.semana_atual ? '<span class="tag">semana atual</span>' : ''}</summary>
+      <span class="tag">${total.filter((a) => a.feita).length}/${total.length}</span>${tempoDoDia(total)}${atras ? `<span class="tag t-dif">${atras} acumuladas</span>` : ''}${+s === pl.semana_atual ? '<span class="tag">semana atual</span>' : ''}</summary>
       <div class="dias">${Object.entries(dias).map(([dia, lista]) => `
-        <div class="dia ${lista.some((a) => a.deHoje) ? 'hoje' : ''}"><h4>${esc(dia)}${lista[0]?.data ? ` <span class="dica">${fmtData(lista[0].data)}</span>` : ''} <span class="tag">${lista.length} aulas</span>${lista.some((a) => a.deHoje) ? '<span class="tag">hoje</span>' : ''}</h4>
+        <div class="dia ${lista.some((a) => a.deHoje) ? 'hoje' : ''}"><h4>${esc(dia)}${lista[0]?.data ? ` <span class="dica">${fmtData(lista[0].data)}</span>` : ''} <span class="tag">${lista.length} aulas</span>${tempoDoDia(lista)}${lista.some((a) => a.deHoje) ? '<span class="tag">hoje</span>' : ''}</h4>
         ${lista.map((a) => `<div class="aula ${a.feita ? 'feita' : ''} ${a.atrasada ? 'atrasada' : ''}" onclick="abrirAula(${a.id}, ${curso.id})">
           <div class="mat">${a.feita ? '✅ ' : a.atrasada ? '⏳ ' : ''}${esc(a.materia || 'Matéria?')}${a.duracao_min ? ` <span class="dica">${fmtHoras(a.duracao_min)}</span>` : ''}</div>
           <div>${esc(a.titulo)}</div>
@@ -211,6 +211,15 @@ async function cursoDetalhe(id) {
         </div>`).join('')}</div>`).join('')}</div></details>`;
   }).join('')}`;
   window._aulas = Object.fromEntries(aulas.map((a) => [a.id, a]));
+}
+
+// tempo de aula do dia: total e quanto falta (diminui conforme as aulas são marcadas)
+function tempoDoDia(lista) {
+  const total = lista.reduce((t, a) => t + (a.min || 0), 0);
+  if (!total) return '';
+  const falta = lista.filter((a) => !a.feita).reduce((t, a) => t + (a.min || 0), 0);
+  if (!falta) return `<span class="tag" title="Tempo total de aula deste dia">⏱ ${fmtHoras(total)} · ✅ feito</span>`;
+  return `<span class="tag" title="Tempo total de aula deste dia e quanto ainda falta assistir">⏱ ${fmtHoras(total)}${falta < total ? ` · faltam <b>${fmtHoras(falta)}</b>` : ''}</span>`;
 }
 
 async function salvarPlano(id) {

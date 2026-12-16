@@ -618,8 +618,12 @@
         cliqueReal(g.el);
         let achadas = [];
         let bytes = false;
-        for (let t = 0; t < 20 && !achadas.length && !bytes; t++) {
-          await espera(500);
+        let abriuAba = false;
+        for (let t = 0; t < 20 && !achadas.length && !bytes && !abriuAba; t++) {
+          await espera(t < 6 ? 250 : 500);
+          abriuAba = +(document.documentElement.dataset.estudosAbaNova || 0) >= t0; // abriu outra aba ou começou um download: o fundo cuida
+          // o site tentou abrir um visualizador (window.open bloqueado durante a leitura): já temos o endereço
+          if (t >= 3 && novosMain(antesMain).some((u) => /^https?:/.test(u) && !RE_URL_LIXO.test(u) && u !== location.href)) abriuAba = true;
           bytes = bytesMain() > antesBytes;
           const novas = [...novosMain(antesMain),
             ...urlsNoVisualizador().filter((u) => !antesViz.has(u)),
@@ -627,7 +631,7 @@
           achadas = [...new Set(novas)].filter((u) => (RE_URL_ARQUIVO.test(u) || /^blob:/.test(u)) && !RE_URL_LIXO.test(u) && u !== location.href);
         }
         // espera mais: o PDF termina de baixar depois do visualizador abrir / mapa pode ter várias imagens
-        await espera(achadas.length || bytes ? 2000 : 1500);
+        await espera(abriuAba ? 300 : achadas.length || bytes ? 1500 : 800);
         achadas = [...new Set([...achadas, ...recursos().slice(antesRec).filter((u) => RE_URL_ARQUIVO.test(u) && !RE_URL_LIXO.test(u))])].filter((u) => !/^blob:/.test(u));
         delete document.documentElement.dataset.estudosCaptura;
         janelas.push({ k, tipo: g.tipo, nome: g.nome, t0, t1: Date.now() });

@@ -1,3 +1,4 @@
+importScripts('webm.js');
 // Fundo da extensão: conversa com o servidor do pendrive, baixa materiais e controla a gravação.
 const PADRAO = 'http://localhost:8765';
 // O sistema usa a 8765; se ela estiver ocupada por outro programa, usa a próxima livre (até 8784).
@@ -342,7 +343,7 @@ const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 async function esperarPagina(tabId, funcao, args, condicao, limite = 20000) {
   const fim = Date.now() + limite;
   while (Date.now() < fim) {
-    await dormir(900);
+    await dormir(450);
     try {
       const tab = await chrome.tabs.get(tabId);
       if (tab.status !== 'complete') continue;
@@ -478,6 +479,9 @@ chrome.alarms.onAlarm.addListener(async (alarme) => {
   continuarCaptura().catch(() => {});
 });
 
+// Captura em DUAS fases (bem mais rápido ter o cronograma):
+// 1) cronograma: passa por todas as semanas só lendo a lista de aulas (alguns segundos por semana) e já salva;
+// 2) visitas (se pedido): abre cada aula para ler a duração do vídeo e baixar os PDFs.
 async function capturarCursoInteiro(tabId, nomeCurso, opc = {}, retomar = null) {
   const tab = await chrome.tabs.get(tabId);
   const urlCurso = retomar?.urlCurso || tab.url;
@@ -495,60 +499,63 @@ async function capturarCursoInteiro(tabId, nomeCurso, opc = {}, retomar = null) 
   eu.total = mods.length;
   eu.urlCurso = urlCurso;
   progressoCaptura();
-  let curso = retomar?.curso || null, total = retomar?.total || 0, semAulasSeguidos = 0;
+  let curso = retomar?.curso || null, total = retomar?.total || 0;
   const relatorio = retomar?.relatorio || [];
-  const inicio = Math.min(retomar?.proximo || 0, mods.length);
-  if (inicio) relatorio.push(`▶ Continuando do módulo ${inicio + 1} (${mods[inicio]?.rotulo || ''})`);
-  await salvarCaptura({ status: 'rodando', tabId, urlCurso, nomeCurso, opc, proximo: inicio, total, relatorio, curso, totalModulos: mods.length });
+  const fases = opc.visitar ? ['cronograma', 'visitas'] : ['cronograma'];
+  let f0 = Math.max(0, fases.indexOf(retomar?.fase || 'cronograma'));
+  let inicio = Math.min(retomar?.proximo || 0, mods.length);
+  if (retomar && (inicio || f0)) relatorio.push(`▶ Continuando (${fases[f0] === 'visitas' ? 'abrindo as aulas' : 'lendo o cronograma'}) do módulo ${inicio + 1} (${mods[inicio]?.rotulo || ''})`);
+  await salvarCaptura({ status: 'rodando', tabId, urlCurso, nomeCurso, opc, fase: fases[f0], proximo: inicio, total, relatorio, curso, totalModulos: mods.length });
+
+  // abre o módulo i (pela página do curso) e devolve a lista de aulas lida
+  const abrirModulo = async (i) => {
+    const m = mods[i];
+    if ((await chrome.tabs.get(tabId)).url !== urlCurso || i > 0) {
+      await chrome.tabs.update(tabId, { url: urlCurso });
+      await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 25000);
+    }
+    if (m.href) await chrome.tabs.update(tabId, { url: m.href });
+    else await noSite(tabId, 'clicarModulo', m.indice ?? i);
+    await dormir(600);
+    const agora = (await chrome.tabs.get(tabId)).url;
+    if (!noCurso(agora)) return { fora: true };
+    return (await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana, dia: m.semana ? '' : m.rotulo }], estavel(), 25000)) || {};
+  };
+
   try {
-    for (let i = inicio; i < mods.length; i++) {
-      if (parar()) { relatorio.push('⏹ Parado.'); break; }
-      const m = mods[i];
-      eu.feitos = i; eu.modulo = m.rotulo; eu.indice = i; progressoCaptura();
-      await salvarCaptura({ proximo: i, modulo: m.rotulo });
-      if (i > 0 || (await chrome.tabs.get(tabId)).url !== urlCurso) {
-        await chrome.tabs.update(tabId, { url: urlCurso });
-        await esperarPagina(tabId, 'listarModulos', [], (r) => r?.length >= 1, 25000);
-      }
-      if (parar()) { relatorio.push('⏹ Parado.'); break; }
-      if (m.href) await chrome.tabs.update(tabId, { url: m.href });
-      else await noSite(tabId, 'clicarModulo', m.indice ?? i);
-      await dormir(1200);
-      // o clique levou para fora do curso? não lê nada de lá e volta
-      const agora = (await chrome.tabs.get(tabId)).url;
-      if (!noCurso(agora)) {
-        relatorio.push(`${m.rotulo}: ignorado (abriu outra página)`);
-        if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
-        continue;
-      }
-      const r = await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana, dia: m.semana ? '' : m.rotulo }], estavel(), 25000);
-      if (r?.aulas?.length) {
+    for (let f = f0; f < fases.length && !parar(); f++) {
+      const fase = fases[f];
+      let semAulasSeguidos = 0;
+      if (fase === 'visitas' && f !== f0) relatorio.push('— Cronograma completo salvo. Agora abrindo as aulas (duração e PDFs)… —');
+      for (let i = f === f0 ? inicio : 0; i < mods.length; i++) {
+        if (parar()) { relatorio.push('⏹ Parado.'); break; }
+        const m = mods[i];
+        eu.feitos = i; eu.modulo = (fase === 'visitas' ? '⏱ ' : '') + m.rotulo; eu.indice = i; progressoCaptura();
+        await salvarCaptura({ fase, proximo: i, modulo: m.rotulo });
+        const r = await abrirModulo(i);
+        if (parar()) { relatorio.push('⏹ Parado.'); break; }
+        if (r.fora) { if (fase === 'cronograma') relatorio.push(`${m.rotulo}: ignorado (abriu outra página)`); continue; }
+        if (!r.aulas?.length) {
+          if (fase === 'cronograma') relatorio.push(`${m.rotulo}: não consegui ler`);
+          if (++semAulasSeguidos >= 3 && fase === 'cronograma' && i >= 2) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
+          continue;
+        }
         semAulasSeguidos = 0;
         curso = curso || r.curso;
         if (nomeCurso) curso.nome = nomeCurso;
-        // salva a cada módulo: se algo parar no meio, o que já foi lido fica guardado
-        const env = await api('cronograma', { json: { curso, aulas: r.aulas } }).catch(() => ({ aulas: 0 }));
-        total += env.aulas || 0;
-        relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
-        if (opc.visitar) {
-          const abrirModulo = async () => {
-            await chrome.tabs.update(tabId, { url: urlCurso });
-            await esperarPagina(tabId, 'listarModulos', [], (x) => x?.length >= 1, 25000);
-            if (m.href) await chrome.tabs.update(tabId, { url: m.href });
-            else await noSite(tabId, 'clicarModulo', m.indice ?? i);
-            return !!(await esperarPagina(tabId, 'lerCronograma', [{ semana: m.semana }], estavel(), 25000));
-          };
-          const v = await visitarAulasDoModulo(tabId, r.aulas, { ...opc, cursoUrl: curso.url, rotulo: m.rotulo, abrirModulo });
-          relatorio.push(`   ↳ ${v.visitadas} aulas abertas, ${v.pdfs} PDFs, ${Math.round(v.minutos / 60 * 10) / 10} h de vídeo${v.falhas ? `, ${v.falhas} não abriram` : ''}`);
-          if (parar()) { relatorio.push('⏹ Parado.'); break; }
+        if (fase === 'cronograma') {
+          const env = await api('cronograma', { json: { curso, aulas: r.aulas } }).catch(() => ({ aulas: 0 }));
+          total += env.aulas || 0;
+          relatorio.push(`${m.rotulo}: ${r.aulas.length} aulas`);
+        } else {
+          const v = await visitarAulasDoModulo(tabId, r.aulas, { ...opc, cursoUrl: curso.url, rotulo: m.rotulo, abrirModulo: async () => !!(await abrirModulo(i)).aulas?.length });
+          relatorio.push(`⏱ ${m.rotulo}: ${v.visitadas} aulas abertas, ${v.pdfs} PDFs, ${Math.round(v.minutos / 60 * 10) / 10} h de vídeo${v.falhas ? `, ${v.falhas} não abriram` : ''}${v.puladas ? `, ${v.puladas} já feitas` : ''}`);
         }
-      } else {
-        relatorio.push(`${m.rotulo}: não consegui ler`);
-        if (++semAulasSeguidos >= 3) { relatorio.push('Parei: 3 módulos seguidos sem aulas.'); break; }
+        if (parar()) break;
+        // módulo terminado: se parar agora, "Continuar" começa do próximo
+        await salvarCaptura({ fase, proximo: i + 1, total, relatorio, curso, reinicios: 0 });
       }
-      if (parar()) break;
-      // módulo terminado: se parar agora, "Continuar" começa do próximo
-      await salvarCaptura({ proximo: i + 1, total, relatorio, curso, reinicios: 0 });
+      if (!parar() && f + 1 < fases.length) await salvarCaptura({ fase: fases[f + 1], proximo: 0 });
     }
   } finally {
     if (capturaAtual === eu) {
@@ -573,7 +580,7 @@ async function lerDuracaoVideo(tabId, limite = 12000) {
         for (const v of document.querySelectorAll('video,audio')) {
           if (!(v.duration > 0 && isFinite(v.duration))) {
             try { if (v.preload === 'none') v.preload = 'metadata'; } catch {}
-            await new Promise((ok) => { const t = setTimeout(ok, 2500); v.addEventListener('loadedmetadata', () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('durationchange', () => { clearTimeout(t); ok(); }, { once: true }); });
+            await new Promise((ok) => { const t = setTimeout(ok, 1500); v.addEventListener('loadedmetadata', () => { clearTimeout(t); ok(); }, { once: true }); v.addEventListener('durationchange', () => { clearTimeout(t); ok(); }, { once: true }); });
           }
           if (v.duration > 0 && isFinite(v.duration)) seg.push(v.duration);
         }
@@ -596,6 +603,8 @@ async function lerDuracaoVideo(tabId, limite = 12000) {
     if (s > 0) return Math.max(1, Math.round(s / 60));
     // nenhum player na página (nem em iframes) depois de ~3 s: a aula não tem vídeo
     if (++tentativas >= 2 && !res.some((x) => x?.result?.player)) return 0;
+    // tem player mas ele não informa a duração (vídeo só carrega no play): não fica esperando
+    if (tentativas >= 2) return 0;
     await dormir(1500);
   }
   return 0;
@@ -647,6 +656,7 @@ async function visitarAulasDoModulo(tabId, aulas, opc) {
   const feitas = await api('aulas/visitadas?curso_url=' + encodeURIComponent(opc.cursoUrl || '')).catch(() => []);
   const jaFeita = new Set(feitas.filter((f) => f.real || !opc.baixar || f.arquivos > 0).map((f) => (f.titulo || '').toLowerCase()));
   const pendentes = aulas.filter((a) => a.titulo && (opc.refazer || !jaFeita.has(a.titulo.toLowerCase())));
+  res.puladas = aulas.length - pendentes.length;
   const paginaModulo = (await chrome.tabs.get(tabId)).url;
   let precisaVoltar = false;
   const eu = capturaAtual;
@@ -688,7 +698,11 @@ async function lerAulaAtual(tabId) {
   const abasAntes = new Set((await chrome.tabs.query({})).map((t) => t.id));
   // aba aberta pela aula, ou pela aba que a aula abriu antes (o navegador costuma marcar como "dona" a aba ativa)
   const daAula = (t) => t.id !== tabId && !abasAntes.has(t.id) && (t.openerTabId === tabId || abasNovas.some((a) => a.id === t.openerTabId));
-  const novaAba = (t) => { if (daAula(t) && !abasNovas.some((a) => a.id === t.id)) { abasNovas.push({ id: t.id, t: Date.now() }); chrome.tabs.update(tabId, { active: true }).catch(() => {}); } };
+  // avisa a página que o clique abriu uma aba: o coletor não precisa esperar 10 s por um arquivo que não vai aparecer ali
+  const sinalizar = () => chrome.scripting.executeScript({ target: { tabId }, func: () => { document.documentElement.dataset.estudosAbaNova = String(Date.now()); } }).catch(() => {});
+  const novaAba = (t) => { if (daAula(t) && !abasNovas.some((a) => a.id === t.id)) { abasNovas.push({ id: t.id, t: Date.now() }); sinalizar(); chrome.tabs.update(tabId, { active: true }).catch(() => {}); } };
+  const novoDownload = () => sinalizar();
+  chrome.downloads.onCreated.addListener(novoDownload);
   chrome.tabs.onCreated.addListener(novaAba);
   const janelaDe = (t) => (r?.janelas || []).find((j) => t >= j.t0 && t <= j.t1) || (r?.janelas || []).find((j) => t >= j.t0 - 300 && t <= j.t1 + 300);
   async function lerAbasNovas() {
@@ -718,10 +732,10 @@ async function lerAulaAtual(tabId) {
   try {
     try {
       r = await noSite(tabId, 'lerMateriais', { clicar: true });
-      await dormir(1500); // a aba do último material pode abrir um pouco depois do clique
+      await dormir(800); // a aba do último material pode abrir um pouco depois do clique
       // garantia: abas abertas pela aula que o evento não pegou
       for (const t of await chrome.tabs.query({})) if (daAula(t) && !abasNovas.some((a) => a.id === t.id)) abasNovas.push({ id: t.id, t: Date.now() });
-    } finally { chrome.tabs.onCreated.removeListener(novaAba); }
+    } finally { chrome.tabs.onCreated.removeListener(novaAba); chrome.downloads.onCreated.removeListener(novoDownload); }
     await lerAbasNovas();
     // downloads de verdade que o site (ou o botão "baixar" da outra aba) fez durante a leitura
     await dormir(800);
@@ -764,7 +778,7 @@ async function baixarAulas(tabId, quantas, meta = {}) {
   for (let i = 0; i < quantas; i++) {
     const r = await lerAulaAtual(tabId);
     const itens = r.itens.filter((x) => x.url || x.bytes || x.disco);
-    const res = await baixarTodos(tabId, itens, { materia: meta.materia || r.materia || r.aula?.materia || '', aula_url: r.aula_url, titulo: r.titulo });
+    const res = await baixarTodos(tabId, itens, { materia: meta.materia || r.materia || r.aula?.materia || '', aula_url: r.aula_url, titulo: r.titulo, aula_id: r.aula?.id });
     resumo.push({ titulo: r.titulo, materia: r.materia, ok: res.filter((x) => x.ok).length, falhas: res.filter((x) => !x.ok).length + r.itens.filter((x) => !x.url).length });
     if (i === quantas - 1) break;
     const antes = (await chrome.tabs.get(tabId)).url;
@@ -1002,34 +1016,196 @@ async function importarFlashcards(tabId, maximo = 300) {
   }
 }
 
-// ---------- gravação do vídeo (offscreen document + tabCapture) ----------
+// ---------- gravação da videoaula ----------
+// 1º jeito (preferido): grava direto do <video> do player (gravador.js) → só o quadro da aula, sem site/mouse/janelas por cima.
+// 2º jeito (vídeo protegido/de outro site): grava a aba (offscreen + tabCapture) recortando só o retângulo do player.
+// Nos dois: começa no play, pausa junto, termina quando o vídeo acaba e marca a aula como concluída.
 async function garantirOffscreen() {
   const existe = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] });
   if (existe.length) return;
   await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['USER_MEDIA'], justification: 'Gravar a videoaula para assistir offline' });
 }
+async function estadoGravacao(parcial) {
+  const { gravando } = await chrome.storage.session.get('gravando');
+  if (parcial === undefined) return gravando || null;
+  if (parcial === null) { await chrome.storage.session.remove('gravando'); return null; }
+  const novo = { ...(gravando || {}), ...parcial };
+  await chrome.storage.session.set({ gravando: novo });
+  return novo;
+}
+function seloGravacao(texto, cor = '#d6455d') {
+  chrome.action.setBadgeText({ text: texto }).catch(() => {});
+  chrome.action.setBadgeBackgroundColor({ color: cor }).catch(() => {});
+}
 
-async function iniciarGravacao({ streamId, tabId, meta, qualidade }) {
+// qual quadro (frame) tem o vídeo da aula e se ele pode ser gravado direto
+async function sondarVideo(tabId) {
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['gravador.js'] }).catch(() => {});
+  const res = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => window.__estGravador?.sondar() }).catch(() => []);
+  const l = res.filter((x) => x.result?.tem).sort((a, b) => b.result.area - a.result.area);
+  return l[0] ? { frameId: l[0].frameId, ...l[0].result } : null;
+}
+// retângulo do player na página (para recortar a gravação da aba)
+async function retanguloPlayer(tabId) {
+  const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+    const vis = (e) => { const b = e.getBoundingClientRect(); return b.width * b.height; };
+    const el = [...document.querySelectorAll('video,iframe')].filter((e) => vis(e) > 40000).sort((a, b) => vis(b) - vis(a))[0];
+    if (!el) return null;
+    const b = el.getBoundingClientRect();
+    return { x: b.left, y: b.top, w: b.width, h: b.height, vw: innerWidth, vh: innerHeight };
+  } }).catch(() => []);
+  return r?.result || null;
+}
+// dados da aula aberta (e a aula do cronograma ligada a ela)
+async function metaDaAula(tabId, base = {}, usarBase = true) {
+  try {
+    const r = await noSite(tabId, 'lerMateriais');
+    const a = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
+    return { materia: (usarBase && base.materia) || a.materia || r.materia || base.materia || '', titulo: r.titulo || base.titulo || '', aula_url: r.aula_url, aula_id: a.id || '', curso_url: r.curso_url || '' };
+  } catch { return base; }
+}
+
+async function armarQuadro(tabId, sonda, qualidade) {
+  const [r] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [sonda.frameId] }, func: (q) => window.__estGravador.armar({ qualidade: q }), args: [qualidade] });
+  if (!r?.result?.ok) throw new Error(r?.result?.erro || 'não consegui preparar a gravação');
+  return r.result;
+}
+
+async function iniciarGravacao({ streamId, tabId, meta, qualidade, seguir = true, concluir = true }) {
+  const { forcarAba = {} } = await chrome.storage.session.get('forcarAba');
+  const s = await sondarVideo(tabId);
+  if (s && s.origemOk && !s.drm && s.podeGravar && !forcarAba[tabId]) {
+    await estadoGravacao({ tabId, modo: 'quadro', meta, qualidade, seguir, concluir, status: s.tocando ? 'gravando' : 'esperando', inicio: Date.now(), usouMeta: false });
+    const r = await armarQuadro(tabId, s, qualidade);
+    seloGravacao(r.gravando ? 'REC' : '▶?', r.gravando ? '#d6455d' : '#3b5bdb');
+    return { ok: true, modo: 'quadro', esperando: !r.gravando };
+  }
+  // jeito 2: grava a aba, recortada no player
+  const recorte = s ? await retanguloPlayer(tabId) : null;
   await garantirOffscreen();
-  const r = await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'iniciar', streamId, servidor: await servidor(), meta, qualidade });
+  const armado = !!(s && !s.tocando);
+  const metaReal = armado ? meta : await metaDaAula(tabId, meta);
+  const r = await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'iniciar', streamId, servidor: await servidor(), meta: metaReal, qualidade, armado, recorte });
   if (!r?.ok) throw new Error(r?.erro || 'falha ao iniciar a gravação');
-  await chrome.storage.session.set({ gravando: { tabId, inicio: Date.now(), titulo: meta.titulo, materia: meta.materia } });
-  chrome.action.setBadgeText({ text: 'REC' });
-  chrome.action.setBadgeBackgroundColor({ color: '#d6455d' });
-  return r;
+  await estadoGravacao({ tabId, modo: 'aba', meta, qualidade, seguir: false, concluir, status: armado ? 'esperando' : 'gravando', inicio: Date.now(), usouMeta: !armado, frameId: s?.frameId ?? 0 });
+  if (s) await vigiarVideoAba(tabId, s.frameId);
+  seloGravacao(armado ? '▶?' : 'REC', armado ? '#3b5bdb' : '#d6455d');
+  return { ok: true, modo: 'aba', recortado: !!recorte, esperando: armado };
+}
+
+// modo aba: a página avisa play/pausa/fim
+async function vigiarVideoAba(tabId, frameId) {
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, func: () => {
+    if (window.__estVigia) return;
+    const v = window.__estGravador?.videoPrincipal();
+    if (!v) return;
+    window.__estVigia = true;
+    const m = (acao) => chrome.runtime.sendMessage({ tipo: 'videoEvento', acao, assistido: v.duration > 0 ? v.currentTime / v.duration : 0 }).catch(() => {});
+    v.addEventListener('playing', () => m('play'));
+    v.addEventListener('pause', () => { if (!v.ended) m('pausa'); });
+    v.addEventListener('ended', () => m('fim'));
+    const t = setInterval(() => { if (!document.contains(v)) { clearInterval(t); m('fim'); } else m('pulso'); }, 15000);
+  } }).catch(() => {});
 }
 
 async function pararGravacao() {
+  const g = await estadoGravacao();
+  if (!g) return { ok: true };
+  await estadoGravacao({ seguir: false, parando: true });
+  if (g.modo === 'quadro') {
+    await chrome.scripting.executeScript({ target: { tabId: g.tabId, allFrames: true }, func: () => window.__estGravador?.parar() }).catch(() => {});
+    await dormir(2500); // espera o último pedaço chegar
+    await estadoGravacao(null);
+    seloGravacao('');
+    return { ok: true };
+  }
   const r = await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'parar' }).catch(() => null);
-  await chrome.storage.session.remove('gravando');
-  chrome.action.setBadgeText({ text: '' });
+  await estadoGravacao(null);
+  seloGravacao('');
   return r || { ok: true };
 }
 
+async function aulaConcluida(aulaId, minutos) {
+  if (!aulaId) return false;
+  await api(`aulas/${aulaId}/estudada`, { json: { estudada: true } }).catch(() => {});
+  return true;
+}
+
+// mensagens do gravador do quadro (gravador.js): uma fila por quadro, na ordem em que chegam
+const arqGrav = {};
+chrome.runtime.onConnect.addListener((porta) => {
+  if (porta.name !== 'gravador') return;
+  const tabId = porta.sender?.tab?.id, chave = `${tabId}:${porta.sender?.frameId ?? 0}`;
+  let fila = Promise.resolve();
+  porta.onMessage.addListener((m) => { fila = fila.then(() => tratarGravador(chave, tabId, m)).catch((e) => avisar('Gravação', e.message)); });
+});
+async function tratarGravador(chave, tabId, m) {
+  const g = await estadoGravacao();
+  const k = 'arq:' + chave;
+  let a = arqGrav[chave] || (await chrome.storage.session.get(k))[k];
+  const guardar = () => { arqGrav[chave] = a; return chrome.storage.session.set({ [k]: a }); };
+  if (m.t === 'inicio') {
+    const meta = await metaDaAula(tabId, g?.meta || {}, !g?.usouMeta);
+    const r = await api('videos/iniciar', { json: { ...meta, ext: '.webm' } });
+    a = { id: r.id, primeiro: true, offset: -1, bytes: 0, aula_id: r.aula_id || meta.aula_id || '', titulo: r.titulo || meta.titulo };
+    await guardar();
+    await estadoGravacao({ status: 'gravando', usouMeta: true, titulo: a.titulo });
+    seloGravacao('REC');
+  } else if (m.t === 'parte' && a) {
+    let bytes = Uint8Array.from(atob(m.dados), (c) => c.charCodeAt(0));
+    if (a.primeiro) { a.primeiro = false; const p = inserirDuracao(bytes); if (p) { bytes = p.bytes; a.offset = p.offset; } }
+    for (let t = 0; t < 3; t++) {
+      try { const r = await fetch(`${await servidor()}/api/videos/${a.id}/parte`, { method: 'POST', body: bytes }); if (r.ok) break; } catch {}
+      await dormir(1000);
+    }
+    a.bytes += bytes.length;
+    await guardar();
+  } else if (m.t === 'pausa') {
+    await estadoGravacao({ status: 'pausado' }); seloGravacao('❚❚', '#e8a33d');
+  } else if (m.t === 'retoma') {
+    await estadoGravacao({ status: 'gravando' }); seloGravacao('REC');
+  } else if (m.t === 'falhou') {
+    // o vídeo não deixou gravar direto: na próxima vez grava a aba recortada
+    const { forcarAba = {} } = await chrome.storage.session.get('forcarAba');
+    forcarAba[tabId] = true;
+    await chrome.storage.session.set({ forcarAba });
+    await estadoGravacao(null); seloGravacao('');
+    avisar('Não deu para gravar direto do vídeo', 'Clique em Gravar de novo: vou gravar a aba recortando só o player.');
+  } else if (m.t === 'fim') {
+    delete arqGrav[chave]; await chrome.storage.session.remove(k);
+    if (a) {
+      await api(`videos/${a.id}/fim`, { json: { duracao_ms: m.ms, offset: a.offset } }).catch(() => {});
+      const min = Math.round(m.ms / 60000);
+      const concluiu = m.acabou && g?.concluir !== false && (await aulaConcluida(a.aula_id, min));
+      avisar('Aula gravada no pendrive', `${a.titulo || 'Aula'} · ${min} min · ${(a.bytes / 1e6).toFixed(0)} MB${concluiu ? ' · ✔ marcada como concluída' : ''}`);
+    }
+    const agora = await estadoGravacao();
+    if (agora?.seguir && !agora.parando) {
+      // continua de olho: a próxima aula começa a gravar sozinha quando você der play
+      await estadoGravacao({ status: 'esperando', usouMeta: true });
+      seloGravacao('▶?', '#3b5bdb');
+      setTimeout(() => rearmar(tabId).catch(() => {}), 2500);
+    } else if (agora && !agora.parando) { await estadoGravacao(null); seloGravacao(''); }
+  }
+}
+async function rearmar(tabId) {
+  const g = await estadoGravacao();
+  if (!g || g.tabId !== tabId || g.modo !== 'quadro' || g.status !== 'esperando') return;
+  const s = await sondarVideo(tabId);
+  if (s && s.origemOk && !s.drm) await armarQuadro(tabId, s, g.qualidade).catch(() => {});
+}
+// trocou de aula na mesma aba: prepara a gravação da próxima
+chrome.tabs.onUpdated.addListener(async (tabId, info) => {
+  if (!info.url && info.status !== 'complete') return;
+  const g = await estadoGravacao();
+  if (!g || g.tabId !== tabId || !g.seguir) return;
+  setTimeout(() => rearmar(tabId).catch(() => {}), 3000);
+});
+
 // fechou a aba que estava sendo gravada: finaliza
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const { gravando } = await chrome.storage.session.get('gravando');
-  if (gravando?.tabId === tabId) pararGravacao();
+  const g = await estadoGravacao();
+  if (g?.tabId === tabId) pararGravacao();
 });
 
 // ---------- captura automática do painel nos sites ativados ----------
@@ -1070,10 +1246,30 @@ chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
 // ---------- mensagens do popup ----------
 chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
   if (msg.alvo === 'offscreen') return false;
-  if (msg.tipo === 'gravacaoTerminou') {
-    chrome.storage.session.remove('gravando');
-    chrome.action.setBadgeText({ text: '' });
-    avisar('Vídeo salvo no pendrive', msg.info || '');
+  if (msg.tipo === 'gravacaoTerminou') { // modo aba: a captura da aba acabou (parou ou fechou a aba)
+    estadoGravacao(null); seloGravacao('');
+    return false;
+  }
+  if (msg.tipo === 'arquivoGravado') { // modo aba: um vídeo terminou de ser salvo
+    (async () => {
+      const g = await estadoGravacao();
+      const concluiu = msg.acabou && g?.concluir !== false && (await aulaConcluida(msg.aula_id, msg.minutos));
+      avisar('Aula gravada no pendrive', `${msg.info || ''}${concluiu ? ' · ✔ marcada como concluída' : ''}`);
+      if (g && !g.parando) { await estadoGravacao({ status: 'esperando' }); seloGravacao('▶?', '#3b5bdb'); }
+    })();
+    return false;
+  }
+  if (msg.tipo === 'videoEvento') { // modo aba: play/pausa/fim vindos da página
+    (async () => {
+      const g = await estadoGravacao();
+      if (!g || g.modo !== 'aba' || remetente.tab?.id !== g.tabId || msg.acao === 'pulso') return;
+      const meta = msg.acao === 'play' && g.status === 'esperando' ? await metaDaAula(g.tabId, g.meta, !g.usouMeta) : undefined;
+      if (msg.acao === 'play') { const rec = await retanguloPlayer(g.tabId); if (rec) await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'recorte', recorte: rec }).catch(() => {}); }
+      await chrome.runtime.sendMessage({ alvo: 'offscreen', tipo: 'controle', acao: msg.acao, meta }).catch(() => {});
+      const status = { play: 'gravando', pausa: 'pausado', fim: 'esperando' }[msg.acao];
+      await estadoGravacao({ status, usouMeta: g.usouMeta || msg.acao === 'play' });
+      seloGravacao(...({ gravando: ['REC'], pausado: ['❚❚', '#e8a33d'], esperando: ['▶?', '#3b5bdb'] }[status]));
+    })();
     return false;
   }
   (async () => {
@@ -1108,7 +1304,7 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
       case 'pararCaptura': return pararCaptura();
       case 'materiais': {
         const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
-        if (!msg.clicar) r.aula = await api('aula?url=' + encodeURIComponent(r.aula_url) + '&titulo=' + encodeURIComponent(r.titulo)).catch(() => ({}));
+        if (!msg.clicar) r.aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
         const materias = await api('materias').catch(() => []);
         return { ...r, materias: materias.map((m) => m.materia) };
       }

@@ -13,6 +13,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +78,7 @@ func registrarResumos(m *http.ServeMux) {
 	m.HandleFunc("POST /api/estilo", postEstilo)
 	m.HandleFunc("POST /api/estilo/modelos", postModeloEstilo)
 	m.HandleFunc("DELETE /api/estilo/modelos/{id}", delModeloEstilo)
+	m.HandleFunc("POST /api/estilo/modelos/meus", postModelosMeus)
 	m.HandleFunc("POST /api/estilo/analisar", postAnalisarEstilo)
 	m.HandleFunc("POST /api/estilo/testar-claude", postTestarClaude)
 }
@@ -117,7 +120,8 @@ func mascarar(chave string) string {
 }
 
 func getEstilo(w http.ResponseWriter, r *http.Request) {
-	mods, _ := linhas(db.Query(`SELECT id,nome,caminho,tamanho,criado_em FROM modelos_estilo ORDER BY id`))
+	mods, _ := linhas(db.Query(`SELECT m.id,m.nome,m.caminho,m.tamanho,m.criado_em,COALESCE(m.arquivo_id,0) AS arquivo_id,COALESCE(f.materia,'') AS materia
+		FROM modelos_estilo m LEFT JOIN arquivos f ON f.id=m.arquivo_id ORDER BY m.id`))
 	responder(w, map[string]any{
 		"descricao":     getConfig("estilo_descricao"),
 		"guia":          getConfig("estilo_guia"),
@@ -199,10 +203,53 @@ func postModeloEstilo(w http.ResponseWriter, r *http.Request) {
 	responder(w, map[string]any{"ok": true, "id": id})
 }
 
+// postModelosMeus: usa PDFs/imagens de "Meus materiais" como modelos de estilo, sem copiar o arquivo.
+// Corpo: {"ids":[1,2]} para escolher; vazio = todos os seus materiais que ainda não são modelo.
+func postModelosMeus(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		IDs []int64 `json:"ids"`
+	}
+	json.NewDecoder(r.Body).Decode(&b)
+	q := `SELECT id,nome,caminho,COALESCE(tamanho,0) FROM arquivos WHERE origem='meu'
+		AND id NOT IN (SELECT arquivo_id FROM modelos_estilo WHERE arquivo_id IS NOT NULL)`
+	rows, err := db.Query(q + ` ORDER BY id`)
+	if err != nil {
+		falha(w, err, 500)
+		return
+	}
+	escolha := map[int64]bool{}
+	for _, id := range b.IDs {
+		escolha[id] = true
+	}
+	type item struct {
+		id            int64
+		nome, caminho string
+		tam           int64
+	}
+	var novos []item
+	for rows.Next() {
+		var it item
+		rows.Scan(&it.id, &it.nome, &it.caminho, &it.tam)
+		if len(escolha) > 0 && !escolha[it.id] {
+			continue
+		}
+		if extModelo[strings.ToLower(filepath.Ext(it.caminho))] == "" {
+			continue
+		}
+		novos = append(novos, it)
+	}
+	rows.Close()
+	for _, it := range novos {
+		db.Exec(`INSERT INTO modelos_estilo(nome,caminho,tamanho,arquivo_id) VALUES(?,?,?,?)`, it.nome, it.caminho, it.tam, it.id)
+	}
+	responder(w, map[string]any{"ok": true, "adicionados": len(novos)})
+}
+
 func delModeloEstilo(w http.ResponseWriter, r *http.Request) {
 	var caminho string
 	db.QueryRow(`SELECT caminho FROM modelos_estilo WHERE id=?`, r.PathValue("id")).Scan(&caminho)
-	if caminho != "" {
+	// só apaga o arquivo se foi enviado como modelo; um PDF de "Meus materiais" continua lá
+	if caminho != "" && strings.HasPrefix(caminho, "resumos/modelos/") {
 		os.Remove(filepath.Join(dadosDir, filepath.FromSlash(caminho)))
 	}
 	db.Exec(`DELETE FROM modelos_estilo WHERE id=?`, r.PathValue("id"))
@@ -217,28 +264,105 @@ type anexo struct {
 	texto  string // quando não dá para mandar o arquivo (grande demais), vai o texto
 }
 
-const limiteModelos = 12 << 20 // total dos modelos mandados à IA
+const (
+	limiteModelos  = 14 << 20 // total dos modelos mandados à IA como arquivo
+	maxModelos     = 6        // quantos modelos vão em cada pedido
+	textoPorModelo = 30000    // modelo grande demais vai como texto (o jeito de escrever e os mnemônicos)
+)
 
-// anexosModelos: os modelos de estilo mais recentes (até 3, somando no máximo 12 MB).
-func anexosModelos() []anexo {
-	rows, err := db.Query(`SELECT nome,caminho FROM modelos_estilo ORDER BY id DESC LIMIT 6`)
+// anexosModelos: os modelos de estilo, os da mesma matéria primeiro (até 6; os arquivos somam no
+// máximo 14 MB — o que não cabe vai como texto, para a IA ver ao menos o tom e os mnemônicos).
+func anexosModelos(materia string) []anexo {
+	rows, err := db.Query(`SELECT m.nome,m.caminho,COALESCE(f.materia,''),COALESCE(m.arquivo_id,0) FROM modelos_estilo m
+		LEFT JOIN arquivos f ON f.id=m.arquivo_id ORDER BY m.id DESC LIMIT 40`)
 	if err != nil {
 		return nil
 	}
-	defer rows.Close()
+	type mod struct {
+		nome, caminho, materia string
+		arq                    int64
+	}
+	var mods []mod
+	for rows.Next() {
+		var m mod
+		rows.Scan(&m.nome, &m.caminho, &m.materia, &m.arq)
+		mods = append(mods, m)
+	}
+	rows.Close()
+	alvo := normTitulo(materia)
+	if alvo != "" {
+		sort.SliceStable(mods, func(i, j int) bool {
+			return normTitulo(mods[i].materia) == alvo && normTitulo(mods[j].materia) != alvo
+		})
+	}
 	var out []anexo
 	total := 0
-	for rows.Next() && len(out) < 3 {
-		var nome, caminho string
-		rows.Scan(&nome, &caminho)
-		dados, err := os.ReadFile(filepath.Join(dadosDir, filepath.FromSlash(caminho)))
-		if err != nil || len(dados) == 0 || total+len(dados) > limiteModelos {
+	for _, m := range mods {
+		if len(out) >= maxModelos {
+			break
+		}
+		cam := filepath.Join(dadosDir, filepath.FromSlash(m.caminho))
+		dados, err := os.ReadFile(cam)
+		if err != nil || len(dados) == 0 {
 			continue
 		}
-		total += len(dados)
-		out = append(out, anexo{rotulo: "MODELO DE ESTILO (" + nome + ")", mime: extModelo[strings.ToLower(filepath.Ext(caminho))], dados: dados})
+		rot := "MODELO DE ESTILO (" + m.nome + ")"
+		if total+len(dados) <= limiteModelos {
+			total += len(dados)
+			out = append(out, anexo{rotulo: rot, mime: extModelo[strings.ToLower(filepath.Ext(m.caminho))], dados: dados})
+			continue
+		}
+		if !strings.EqualFold(filepath.Ext(cam), ".pdf") {
+			continue
+		}
+		var texto string
+		if m.arq > 0 {
+			db.QueryRow(`SELECT COALESCE(texto,'') FROM arquivos_fts WHERE rowid=?`, m.arq).Scan(&texto)
+		}
+		if strings.TrimSpace(texto) == "" {
+			texto = extrairTexto(cam)
+		}
+		if strings.TrimSpace(texto) != "" {
+			out = append(out, anexo{rotulo: rot + " — só o texto (arquivo grande)", texto: cortar(texto, textoPorModelo)})
+		}
 	}
 	return out
+}
+
+// anotacoesDoAluno: o que o aluno anotou sobre esta aula e esta matéria (vai junto no resumo).
+func anotacoesDoAluno(arquivoID int64, materia string) string {
+	var aula int64
+	db.QueryRow(`SELECT COALESCE(aula_id,0) FROM arquivos WHERE id=?`, arquivoID).Scan(&aula)
+	rows, err := db.Query(`SELECT COALESCE(n.titulo,''), COALESCE(n.texto,''), CASE WHEN n.aula_id=? AND ?>0 THEN 0 ELSE 1 END AS ordem
+		FROM anotacoes n LEFT JOIN aulas a ON a.id=n.aula_id
+		WHERE (n.aula_id=? AND ?>0) OR (?<>'' AND lower(COALESCE(n.materia,a.materia,''))=lower(?))
+		ORDER BY ordem, COALESCE(n.fixada,0) DESC, n.id DESC LIMIT 40`, aula, aula, aula, aula, materia, materia)
+	if err != nil {
+		return ""
+	}
+	defer rows.Close()
+	var b strings.Builder
+	for rows.Next() {
+		var t, x string
+		var o int
+		rows.Scan(&t, &x, &o)
+		x = strings.TrimSpace(x)
+		if x == "" {
+			continue
+		}
+		if b.Len() > 20000 {
+			break
+		}
+		b.WriteString("- ")
+		if o == 0 {
+			b.WriteString("(desta aula) ")
+		}
+		if t != "" {
+			b.WriteString(t + ": ")
+		}
+		b.WriteString(cortar(x, 3000) + "\n")
+	}
+	return b.String()
 }
 
 const instrucaoGuiaEstilo = `Você é designer instrucional. O aluno enviou MODELOS de materiais de estudo no estilo de que ele gosta.
@@ -252,7 +376,7 @@ Cubra, em tópicos curtos:
 Não resuma o conteúdo dos modelos; descreva apenas o ESTILO. Responda só com o guia, sem introdução.`
 
 func postAnalisarEstilo(w http.ResponseWriter, r *http.Request) {
-	mods := anexosModelos()
+	mods := anexosModelos("")
 	if len(mods) == 0 {
 		falha(w, fmt.Errorf("envie pelo menos um modelo (PDF ou imagem) primeiro"), 400)
 		return
@@ -422,9 +546,12 @@ func gerarResumo(id int64) (html, provedor, modelo, custo string, err error) {
 	if d := getConfig("estilo_descricao"); d != "" {
 		sistema += "\n\nO ALUNO DISSE COMO GOSTA DE ESTUDAR:\n" + d
 	}
-	anexos := anexosModelos()
+	anexos := anexosModelos(materia)
 	if len(anexos) > 0 {
 		sistema += "\n\n" + instrucaoEstiloModelos
+	}
+	if n := anotacoesDoAluno(arquivoID, materia); n != "" {
+		sistema += "\n\nANOTAÇÕES DO ALUNO sobre este assunto (incorpore no resumo, nos lugares certos, numa caixa \"✍️ Minha anotação\"; corrija com delicadeza se alguma estiver errada):\n" + n
 	}
 	material.rotulo = "MATERIAL PARA RESUMIR — " + titulo
 	anexos = append(anexos, material)

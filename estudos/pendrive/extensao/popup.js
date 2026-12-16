@@ -16,7 +16,8 @@ async function ocupado(botao, fn) {
 }
 
 const materiaEscolhida = () => $('#novaMateria').value.trim() || $('#materia').value;
-const metaAula = () => ({ materia: materiaEscolhida() || materiaisAchados?.materia || materiaisAchados?.aula?.materia || '', aula_url: aba.url, titulo: materiaisAchados?.titulo || aba.title });
+// a aula do cronograma já reconhecida (id) vai junto: assim o arquivo/vídeo entra na aula certa, mesmo se o título da página for diferente
+const metaAula = () => ({ materia: materiaEscolhida() || materiaisAchados?.materia || materiaisAchados?.aula?.materia || '', aula_url: aba.url, titulo: materiaisAchados?.titulo || aba.title, aula_id: materiaisAchados?.aula?.encontrada !== false ? materiaisAchados?.aula?.id || '' : '', curso_url: materiaisAchados?.curso_url || '' });
 const ehProdez = (h) => /(^|\.)prodezconcursos\.com\.br$/.test(h);
 
 async function iniciar() {
@@ -209,23 +210,33 @@ $('#interceptar').onchange = async () => {
 
 function atualizarGravar(g) {
   const b = $('#bGravar');
-  if (g) { b.textContent = `⏹ Parar gravação (${Math.round((Date.now() - g.inicio) / 60000)} min)`; b.className = 'rec'; }
-  else { b.textContent = '⏺ Gravar vídeo'; b.className = ''; }
+  if (!g) { b.textContent = '⏺ Gravar aula'; b.className = ''; return; }
+  const txt = { esperando: '⏹ Parar (esperando o play)', pausado: '⏹ Parar (pausado)', gravando: `⏹ Parar gravação (${Math.round((Date.now() - g.inicio) / 60000)} min)` }[g.status] || '⏹ Parar gravação';
+  b.textContent = txt; b.className = 'rec';
 }
+chrome.storage.local.get('gravOpc').then(({ gravOpc = {} }) => {
+  if (gravOpc.concluir === false) $('#gravConcluir').checked = false;
+  if (gravOpc.seguir === false) $('#gravSeguir').checked = false;
+  if (gravOpc.qualidade) $('#qualidade').value = gravOpc.qualidade;
+});
 
 $('#bGravar').onclick = () => ocupado($('#bGravar'), async () => {
   const { gravando } = await chrome.storage.session.get('gravando');
   if (gravando) {
-    const r = await enviar({ tipo: 'parar' });
+    await enviar({ tipo: 'parar' });
     atualizarGravar(null);
-    return mostrar(`<span class="ok">✔ Gravação salva no pendrive${r.minutos != null ? ` (${r.minutos} min)` : ''}.</span>`);
+    return mostrar('<span class="ok">✔ Gravação encerrada. O vídeo está no pendrive (menu Vídeos do sistema).</span>');
   }
   const meta = metaAula();
-  if (!meta.materia) throw new Error('Escolha a matéria antes de gravar.');
+  const opc = { concluir: $('#gravConcluir').checked, seguir: $('#gravSeguir').checked, qualidade: $('#qualidade').value };
+  chrome.storage.local.set({ gravOpc: opc });
   const streamId = await new Promise((ok, falha) => chrome.tabCapture.getMediaStreamId({ targetTabId: aba.id }, (id) => chrome.runtime.lastError ? falha(new Error(chrome.runtime.lastError.message)) : ok(id)));
-  await enviar({ tipo: 'gravar', streamId, meta, qualidade: $('#qualidade').value });
-  atualizarGravar({ inicio: Date.now() });
-  mostrar('<span class="ok">⏺ Gravando! Dê play na aula. Pode fechar esta janelinha.</span>\n<span class="dica">Se o vídeo sair preto, a plataforma protege o vídeo contra gravação (DRM).</span>');
+  const r = await enviar({ tipo: 'gravar', streamId, meta, ...opc });
+  atualizarGravar({ inicio: Date.now(), status: r.esperando ? 'esperando' : 'gravando' });
+  mostrar(`<span class="ok">${r.esperando ? '▶ Pronto! A gravação começa quando você der play na aula.' : '⏺ Gravando!'}</span>
+${r.modo === 'quadro' ? 'Gravando só o quadro do vídeo: pode abrir PDFs, mexer o mouse ou trocar de janela.' : 'Este player não deixa gravar direto: gravo a aba recortando só o player. Não abra nada por cima do vídeo.'}
+Pausou o vídeo → pausa a gravação. Acabou o vídeo → salva${opc.concluir ? ' e marca a aula como concluída' : ''}.${opc.seguir && r.modo === 'quadro' ? '\nDepois, a próxima aula grava sozinha quando você der play.' : ''}
+<span class="dica">Pode fechar esta janelinha. No ícone: ▶? esperando o play · REC gravando · ❚❚ pausado.</span>`);
 });
 
 $('#bEnsinar').onclick = async () => {

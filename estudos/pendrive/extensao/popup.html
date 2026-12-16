@@ -177,10 +177,12 @@
     <section>
       <h3>⏺ Gravar videoaula</h3>
       <div class="linha">
-        <button id="bGravar">⏺ Gravar vídeo</button>
-        <select id="qualidade" style="flex:.6"><option value="baixa">480p (leve)</option><option value="media" selected>720p</option><option value="alta">1080p</option></select>
+        <button id="bGravar">⏺ Gravar aula</button>
+        <select id="qualidade" style="flex:.6"><option value="baixa">Leve</option><option value="media" selected>Boa</option><option value="alta">Máxima</option></select>
       </div>
-      <div class="dica">Dê play, coloque em tela cheia e deixe a aba aberta. Clique em Parar no fim.</div>
+      <label class="chave"><span>✔ Marcar a aula como concluída quando o vídeo terminar</span><input type="checkbox" id="gravConcluir" checked><i></i></label>
+      <label class="chave"><span>⏭ Continuar gravando as próximas aulas (grava quando você der play)</span><input type="checkbox" id="gravSeguir" checked><i></i></label>
+      <div class="dica">Grava só o quadro do vídeo (sem o site, o mouse ou o que você abrir por cima). Começa quando você dá play, pausa junto com o vídeo e termina sozinho quando a aula acaba. Não precisa de tela cheia.</div>
     </section>
   </div>
 
