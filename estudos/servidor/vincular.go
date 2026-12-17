@@ -25,6 +25,7 @@ func registrarVinculos(m *http.ServeMux) {
 	})
 	go func() {
 		time.Sleep(5 * time.Second)
+		separarFalsos()
 		religarOrfaos()
 	}()
 }
@@ -211,4 +212,48 @@ func registrarVinculoFalho(url, materia string, titulos []string) {
 	}
 	fmt.Fprintf(f, "%s\r\n  página: %s\r\n  matéria: %s\r\n  títulos: %s\r\n  mais parecida no cronograma: %s\r\n\r\n",
 		time.Now().Format("2006-01-02 15:04"), url, materia, strings.Join(titulos, " || "), melhor)
+}
+
+// separarFalsos tira da lista os "PDFs" que na verdade são respostas de erro do site
+// (ex.: {"message":"aula_paga","statusCode":403}) salvos por versões antigas. O arquivo vai para
+// dados/diagnostico/arquivos-invalidos e a aula volta a contar como "sem PDF" no "Rever o que falta".
+func separarFalsos() int {
+	rows, err := db.Query(`SELECT id,caminho,COALESCE(aula_id,0) FROM arquivos WHERE origem<>'meu' AND tamanho < 65536`)
+	if err != nil {
+		return 0
+	}
+	type item struct {
+		id, aula int64
+		caminho  string
+	}
+	var l []item
+	for rows.Next() {
+		var x item
+		if rows.Scan(&x.id, &x.caminho, &x.aula) == nil {
+			l = append(l, x)
+		}
+	}
+	rows.Close()
+	n := 0
+	for _, x := range l {
+		abs := filepath.Join(dadosDir, filepath.FromSlash(x.caminho))
+		cab := cabecalhoArquivo(abs)
+		if len(cab) == 0 {
+			continue
+		}
+		c := strings.TrimSpace(string(cab))
+		if !strings.HasPrefix(c, "{") && !strings.HasPrefix(c, "[") && !pareceHTML([]byte(c[:min(len(c), 64)])) {
+			continue
+		}
+		pasta := filepath.Join(dadosDir, "diagnostico", "arquivos-invalidos")
+		os.MkdirAll(pasta, 0o755)
+		if moverArquivo(abs, filepath.Join(pasta, fmt.Sprintf("%d-%s.txt", x.id, filepath.Base(abs)))) != nil {
+			continue
+		}
+		db.Exec(`DELETE FROM arquivos WHERE id=?`, x.id)
+		db.Exec(`DELETE FROM arquivos_fts WHERE rowid=?`, x.id)
+		db.Exec(`UPDATE aulas SET sem_material=0 WHERE id=?`, x.aula)
+		n++
+	}
+	return n
 }

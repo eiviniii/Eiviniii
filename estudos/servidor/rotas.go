@@ -471,6 +471,15 @@ func postArquivo(w http.ResponseWriter, r *http.Request) {
 		falha(w, err, 500)
 		return
 	}
+	extNome := filepath.Ext(nome)
+	if extNome == "" {
+		extNome = ".pdf"
+	}
+	if err := recusaDoSite(cabecalhoArquivo(tmp.Name()), extNome); err != nil {
+		os.Remove(tmp.Name())
+		falha(w, err, 400)
+		return
+	}
 	hash := hex.EncodeToString(h.Sum(nil))
 	var existente int64
 	if db.QueryRow(`SELECT id FROM arquivos WHERE sha256=?`, hash).Scan(&existente) == nil {

@@ -32,6 +32,12 @@ func conferirArquivoDisco(caminho string, daExtensao bool) (os.FileInfo, error) 
 	if !naPastaTemp && !daExtensao {
 		return nil, errors.New("só aceito arquivos da pasta " + PastaTempNavegador)
 	}
+	if err := recusaDoSite(cabecalhoArquivo(limpo), filepath.Ext(limpo)); err != nil {
+		if naPastaTemp {
+			os.Remove(limpo)
+		}
+		return nil, err
+	}
 	// sem extensão conhecida (o site manda o PDF por "download?id=..."): vale o conteúdo do arquivo
 	if !extsDisco[strings.ToLower(filepath.Ext(limpo))] && extPeloConteudo(limpo) == "" {
 		return nil, errors.New("tipo de arquivo não aceito")
@@ -56,6 +62,48 @@ func conferirArquivoDisco(caminho string, daExtensao bool) (os.FileInfo, error) 
 }
 
 // pareceHTML: o navegador baixou uma página (login, visualizador) em vez do arquivo
+func cabecalhoArquivo(caminho string) []byte {
+	f, err := os.Open(caminho)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	cab := make([]byte, 4096)
+	n, _ := io.ReadFull(f, cab)
+	return cab[:n]
+}
+
+// recusaDoSite: o site respondeu com um erro (JSON como {"message":"aula_paga","statusCode":403}) ou uma
+// página em vez do arquivo. Isso nunca pode ser guardado como se fosse o PDF.
+func recusaDoSite(cab []byte, ext string) error {
+	c := bytes.TrimSpace(bytes.TrimPrefix(cab, []byte("\xef\xbb\xbf")))
+	if len(c) == 0 {
+		return errors.New("o arquivo veio vazio")
+	}
+	if c[0] == '{' || c[0] == '[' {
+		var m map[string]any
+		json.Unmarshal(c, &m)
+		msg := ""
+		for _, k := range []string{"message", "error", "erro", "mensagem", "detail"} {
+			if v, ok := m[k].(string); ok && v != "" {
+				msg = v
+				break
+			}
+		}
+		if msg == "" {
+			msg = "resposta sem arquivo"
+		}
+		return errors.New("o site recusou entregar o arquivo (" + msg + "): abra o material no site e use \"Salvar o que está aberto\"")
+	}
+	if pareceHTML(c[:min(len(c), 64)]) {
+		return errors.New("o navegador baixou uma página, não o arquivo (precisa estar logado?)")
+	}
+	if strings.EqualFold(ext, ".pdf") && !bytes.HasPrefix(c, []byte("%PDF")) && !bytes.Contains(c[:min(len(c), 1024)], []byte("%PDF")) {
+		return errors.New("o arquivo não é um PDF de verdade")
+	}
+	return nil
+}
+
 func pareceHTML(cab []byte) bool {
 	c := strings.ToLower(strings.TrimSpace(string(cab)))
 	return strings.HasPrefix(c, "<!doctype html") || strings.HasPrefix(c, "<html") || strings.HasPrefix(c, "<head")

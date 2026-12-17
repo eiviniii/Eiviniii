@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +37,33 @@ func TestExtPeloConteudo(t *testing.T) {
 	}
 	if extPeloConteudo(filepath.Join(d, "download")) != ".pdf" || extPeloConteudo(filepath.Join(d, "img")) != ".png" || extPeloConteudo(filepath.Join(d, "pag")) != "" {
 		t.Fatal("tipo pelo conteúdo")
+	}
+}
+
+func TestRecusaDoSiteEFalsos(t *testing.T) {
+	if e := recusaDoSite([]byte(`{"message":"aula_paga","error":"Forbidden","statusCode":403}`), ".pdf"); e == nil || !strings.Contains(e.Error(), "aula_paga") {
+		t.Fatalf("json: %v", e)
+	}
+	if recusaDoSite([]byte("%PDF-1.7 ..."), ".pdf") != nil || recusaDoSite([]byte("PK\x03\x04"), ".pptx") != nil {
+		t.Fatal("arquivo bom recusado")
+	}
+	if recusaDoSite([]byte("lixo"), ".pdf") == nil {
+		t.Fatal("pdf falso aceito")
+	}
+	bancoTeste(t)
+	db.Exec(`INSERT INTO cursos(id,nome,url) VALUES(1,'PC','u')`)
+	db.Exec(`INSERT INTO aulas(id,curso_id,titulo,sem_material) VALUES(7,1,'Crase',1)`)
+	os.MkdirAll(filepath.Join(dadosDir, "m"), 0o755)
+	os.WriteFile(filepath.Join(dadosDir, "m", "falso.pdf"), []byte(`{"message":"aula_paga","statusCode":403}`), 0o644)
+	os.WriteFile(filepath.Join(dadosDir, "m", "bom.pdf"), []byte("%PDF-1.4 bom"), 0o644)
+	db.Exec(`INSERT INTO arquivos(id,aula_id,materia,tipo,nome,caminho,origem,tamanho) VALUES(30,7,'P','x','falso.pdf','m/falso.pdf','prodez',40),(31,7,'P','x','bom.pdf','m/bom.pdf','prodez',12)`)
+	if n := separarFalsos(); n != 1 {
+		t.Fatalf("separados: %d", n)
+	}
+	var c, sem int
+	db.QueryRow(`SELECT COUNT(*) FROM arquivos`).Scan(&c)
+	db.QueryRow(`SELECT sem_material FROM aulas WHERE id=7`).Scan(&sem)
+	if _, err := os.Stat(filepath.Join(dadosDir, "diagnostico", "arquivos-invalidos", "30-falso.pdf.txt")); err != nil || c != 1 || sem != 0 {
+		t.Fatalf("c=%d sem=%d err=%v", c, sem, err)
 	}
 }

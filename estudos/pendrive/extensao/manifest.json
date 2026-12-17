@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Estudos Pendrive — Coletor",
-  "version": "1.7.5",
+  "version": "1.7.6",
   "description": "Lê painel, cronograma e materiais da sua plataforma de estudos e salva tudo no seu pendrive.",
   "permissions": [
     "storage",
@@ -11,6 +11,7 @@
     "tabCapture",
     "offscreen",
     "downloads",
+    "declarativeNetRequestWithHostAccess",
     "notifications",
     "alarms",
     "contextMenus"

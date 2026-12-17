@@ -145,8 +145,26 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
-12) NOVIDADES DA VERSAO 1.7 (ate 1.7.5)
+12) NOVIDADES DA VERSAO 1.7 (ate 1.7.6)
 ----------------------------------------------------------
+1.7.6 ......... Corrigido o erro {"message":"aula_paga","statusCode":403}
+                ao baixar PDFs. O Prodez so entrega o PDF para o proprio
+                site (com o seu login) e o link vale uma vez. Agora:
+                - ao clicar no material, o site abre a aba do PDF como
+                  num clique seu, e a extensao BAIXA esse PDF na hora
+                  (igual ao botao de download do visualizador) direto
+                  para o pendrive, ligado a aula que voce esta vendo;
+                - "Mandar para o pendrive tudo que eu baixar ou abrir em
+                  PDF nesta aula": ligado, basta clicar no material no
+                  site que ele vai para o pendrive sozinho;
+                - "Salvar o que esta aberto" funciona tambem com a aba
+                  do PDF aberta (liga a ultima aula que voce viu);
+                - resposta de erro do site nunca mais e salva como PDF;
+                  os "PDFs" falsos antigos vao para
+                  dados\diagnostico\arquivos-invalidos e o "Rever o que
+                  falta" baixa de novo.
+                ATENCAO: a extensao pede uma permissao nova; depois de
+                atualizar, clique em "Recarregar" na extensao.
 1.7.5 ......... PDFs voltaram a descer: quando o site manda o PDF por
                 um endereco sem ".pdf" no nome, o arquivo era recusado
                 ("tipo de arquivo nao aceito"). Agora o tipo e lido pelo
