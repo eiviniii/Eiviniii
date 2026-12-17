@@ -61,6 +61,7 @@ func registrarRotas(m *http.ServeMux) {
 	registrarV15(m)
 	registrarGoogle(m)
 	registrarResumos(m)
+	registrarVinculos(m)
 	registrarDia(m)
 	registrarRever(m)
 }
@@ -243,6 +244,7 @@ func postCronograma(w http.ResponseWriter, r *http.Request) {
 		falha(w, err, 500)
 		return
 	}
+	go religarOrfaos() // vídeos e PDFs que ficaram sem aula podem achar a aula agora
 	responder(w, map[string]any{"ok": true, "curso_id": id, "aulas": n})
 }
 
@@ -321,6 +323,16 @@ func postVincularAula(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if id == 0 {
+		// mais tolerante quando a matéria bate (ex.: "Aula 01 - Organização" x "Organização Administrativa | Parte 1")
+		for _, t := range append([]string{b.Titulo}, b.Titulos...) {
+			if s := sugerirAulas(t, b.Materia, 1); len(s) > 0 && s[0].Nota >= 0.7 && s[0].MesmaMateria {
+				id, mat, tit, sem = s[0].ID, s[0].Materia, s[0].Titulo, s[0].Semana
+				break
+			}
+		}
+	}
+	if id == 0 {
+		registrarVinculoFalho(b.URL, b.Materia, append([]string{b.Titulo}, b.Titulos...))
 		responder(w, map[string]any{"encontrada": false})
 		return
 	}
@@ -781,7 +793,7 @@ func postVideoFim(w http.ResponseWriter, r *http.Request) {
 }
 
 func getVideos(w http.ResponseWriter, r *http.Request) {
-	q := `SELECT v.*, a.semana, a.dia, a.professor FROM videos v LEFT JOIN aulas a ON a.id=v.aula_id WHERE v.finalizado=1`
+	q := `SELECT v.*, a.semana, a.dia, a.professor, a.titulo AS aula FROM videos v LEFT JOIN aulas a ON a.id=v.aula_id WHERE v.finalizado=1`
 	var args []any
 	if m := r.URL.Query().Get("materia"); m != "" {
 		q += ` AND v.materia=?`

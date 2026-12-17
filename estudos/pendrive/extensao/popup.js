@@ -81,7 +81,7 @@ async function carregarMateriais(mostrarLista = true) {
 async function baixarSelecionados() {
   const meta = metaAula();
   if (!meta.materia) throw new Error('Não identifiquei a matéria: escolha ou digite.');
-  const itens = [...document.querySelectorAll('[data-i]')].filter((c) => c.checked).map((c) => ({ ...materiaisAchados.itens[c.dataset.i], tipo: document.querySelector(`[data-t="${c.dataset.i}"]`).value }));
+  const itens = [...document.querySelectorAll('#listaMat input[data-i]')].filter((c) => c.checked).map((c) => ({ ...materiaisAchados.itens[c.dataset.i], tipo: document.querySelector(`[data-t="${c.dataset.i}"]`).value }));
   if (!itens.length) throw new Error('Nenhum arquivo marcado.');
   mostrar(`Baixando ${itens.length} arquivo(s)…`);
   const res = await enviar({ tipo: 'baixar', itens, meta });

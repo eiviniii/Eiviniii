@@ -807,7 +807,7 @@ async function lerAulaAtual(tabId) {
   r.itens = itens;
   r.diagnostico = diagnostico;
   // liga a aula ao cronograma (pelo endereço ou pelo título) e corrige a matéria
-  const aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: r.titulos || [], materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
+  const aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: await comAulaClicada(r.titulos, r.aula_url), materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
   return { ...r, aula };
 }
 
@@ -1095,10 +1095,23 @@ async function retanguloPlayer(tabId) {
   return r?.result || null;
 }
 // dados da aula aberta (e a aula do cronograma ligada a ela)
+// títulos da página + o do card clicado no cronograma (nas últimas 3 h, no mesmo site)
+async function comAulaClicada(titulos, url) {
+  const l = [...(titulos || [])];
+  const { aulaClicada: c } = await chrome.storage.local.get('aulaClicada');
+  let host = '';
+  try { host = new URL(url).host; } catch {}
+  if (c?.titulo && Date.now() - c.t < 3 * 3600e3 && (!host || c.host === host)) {
+    l.push(c.titulo);
+    if (c.materia) l.push(c.materia + ' | ' + c.titulo);
+  }
+  return l;
+}
+
 async function metaDaAula(tabId, base = {}, usarBase = true) {
   try {
     const r = await noSite(tabId, 'lerMateriais');
-    const a = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: r.titulos || [], materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
+    const a = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: await comAulaClicada(r.titulos, r.aula_url), materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
     // o título salvo é o do cronograma (quando achou a aula), não o da aba do navegador
     return { materia: (usarBase && base.materia) || a.materia || r.materia || base.materia || '', titulo: a.titulo || r.titulo || base.titulo || '', aula_url: r.aula_url, aula_id: a.id || '', curso_url: r.curso_url || '' };
   } catch { return base; }
@@ -1362,7 +1375,7 @@ chrome.runtime.onMessage.addListener((msg, remetente, responder) => {
       case 'pararCaptura': return pararCaptura();
       case 'materiais': {
         const r = msg.clicar ? await lerAulaAtual(msg.tabId) : await noSite(msg.tabId, 'lerMateriais');
-        if (!msg.clicar) r.aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: r.titulos || [], materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
+        if (!msg.clicar) r.aula = await api('aula/vincular', { json: { url: r.aula_url, titulo: r.titulo, titulos: await comAulaClicada(r.titulos, r.aula_url), materia: r.materia, curso_url: r.curso_url } }).catch(() => ({}));
         const materias = await api('materias').catch(() => []);
         return { ...r, materias: materias.map((m) => m.materia) };
       }

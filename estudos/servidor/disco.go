@@ -32,7 +32,8 @@ func conferirArquivoDisco(caminho string, daExtensao bool) (os.FileInfo, error) 
 	if !naPastaTemp && !daExtensao {
 		return nil, errors.New("só aceito arquivos da pasta " + PastaTempNavegador)
 	}
-	if !extsDisco[strings.ToLower(filepath.Ext(limpo))] {
+	// sem extensão conhecida (o site manda o PDF por "download?id=..."): vale o conteúdo do arquivo
+	if !extsDisco[strings.ToLower(filepath.Ext(limpo))] && extPeloConteudo(limpo) == "" {
 		return nil, errors.New("tipo de arquivo não aceito")
 	}
 	st, err := os.Lstat(limpo)
@@ -91,7 +92,12 @@ func postArquivoDisco(w http.ResponseWriter, r *http.Request) {
 	if nome == "" {
 		nome = filepath.Base(caminho)
 	}
-	if filepath.Ext(nome) == "" {
+	if e := strings.ToLower(filepath.Ext(caminho)); !extsDisco[e] {
+		// o nome do arquivo baixado não diz o tipo: usa o conteúdo
+		if x := extPeloConteudo(caminho); x != "" && !strings.EqualFold(filepath.Ext(nome), x) {
+			nome += x
+		}
+	} else if !extsDisco[strings.ToLower(filepath.Ext(nome))] {
 		nome += strings.ToLower(filepath.Ext(caminho))
 	}
 	// reaproveita o mesmo caminho do envio normal (hash, pasta da matéria, aula, resumo automático)
@@ -119,4 +125,29 @@ func postArquivoDisco(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(rec.Code)
 	io.Copy(w, rec.Body)
+}
+
+// extPeloConteudo: o tipo do arquivo pelos primeiros bytes (PDF, imagens, Office/zip)
+func extPeloConteudo(caminho string) string {
+	f, err := os.Open(caminho)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	cab := make([]byte, 8)
+	n, _ := io.ReadFull(f, cab)
+	cab = cab[:n]
+	switch {
+	case bytes.HasPrefix(cab, []byte("%PDF")):
+		return ".pdf"
+	case bytes.HasPrefix(cab, []byte("\x89PNG")):
+		return ".png"
+	case bytes.HasPrefix(cab, []byte("\xff\xd8\xff")):
+		return ".jpg"
+	case len(cab) >= 4 && string(cab[:4]) == "RIFF":
+		return ".webp"
+	case bytes.HasPrefix(cab, []byte("PK\x03\x04")):
+		return ".zip"
+	}
+	return ""
 }

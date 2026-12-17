@@ -250,7 +250,7 @@ function listaArquivos(arqs, mostrarMateria = false) {
   return `<table class="tabela"><tr><th>Arquivo</th>${mostrarMateria ? '<th>Matéria</th>' : ''}<th>Tipo</th><th>Aula</th><th>Baixado</th><th></th></tr>
   ${arqs.map((f) => `<tr><td><a href="javascript:void 0" onclick="abrirArquivo(${js(f.caminho)},${js(f.nome)})">${tipoIcone(f.tipo)} ${esc(f.nome)}</a></td>
     ${mostrarMateria ? `<td>${esc(f.materia)}</td>` : ''}<td><span class="tag t-${esc((f.tipo || "").split(" ")[0])}">${esc(f.tipo)}</span></td>
-    <td class="dica">${f.semana ? 'S' + f.semana + ' ' : ''}${esc(f.aula || '')}</td><td class="dica">${fmtData(f.criado_em)}</td>
+    <td class="dica">${f.semana ? 'S' + f.semana + ' ' : ''}${esc(f.aula || '')}${!f.aula_id && f.origem !== 'meu' ? `<button class="btn peq" title="Este PDF não está em nenhuma aula: escolher a aula" onclick="ligarAula('arquivos',${f.id},${js(f.nome)},${js(f.materia || '')})">🔗 Ligar à aula</button>` : ''}</td><td class="dica">${fmtData(f.criado_em)}</td>
     <td style="white-space:nowrap"><a class="btn peq" href="#/ia/${f.id}" title="Perguntar à IA sobre este arquivo">🤖</a>
     <button class="btn peq" title="Criar flashcards com IA a partir deste arquivo" onclick="gerarCardsArquivo(${f.id}, this)">🃏</button>${/\.pdf$/i.test(f.caminho || '') ? `<button class="btn peq" title="Fazer um resumo deste PDF no meu estilo" onclick="resumirArquivo(${f.id}, this)">✨</button>` : ''}</td></tr>`).join('')}</table>`;
 }
@@ -368,11 +368,35 @@ rotas.videos = async () => {
   const vids = await api('videos');
   app.innerHTML = `<h1>Vídeos offline</h1>
   <p class="dica">Gravados pela extensão enquanto você assistia. Ficam em <code>dados/videos/&lt;matéria&gt;</code> no pendrive.</p>
-  ${vids.length ? `<div class="card"><table class="tabela"><tr><th></th><th>Aula</th><th>Matéria</th><th>Gravado</th><th>Tamanho</th><th></th></tr>
+  ${vids.some((v) => !v.aula_id) ? `<div class="aviso">⚠️ <b>${vids.filter((v) => !v.aula_id).length} vídeo(s) sem aula</b> — não aparecem no curso. Clique em <b>🔗 Ligar à aula</b> para escolher a aula do cronograma.</div>` : ''}
+  ${vids.length ? `<div class="card"><table class="tabela"><tr><th></th><th>Vídeo</th><th>Aula do cronograma</th><th>Matéria</th><th>Gravado</th><th>Tamanho</th><th></th></tr>
   ${vids.map((v) => `<tr><td><button class="btn peq pri" onclick="tocarVideo(${js(v.caminho)},${js(v.titulo)})">▶</button></td><td>${esc(v.titulo)}</td>
+    <td>${v.aula_id ? `✔ ${esc(v.aula || '')} <span class="dica">${v.semana ? 'S' + v.semana : 'Extras'} ${esc(v.dia || '')}</span> <button class="btn peq" title="Trocar a aula" onclick="ligarAula('videos',${v.id},${js(v.titulo)},${js(v.materia || '')})">trocar</button>` : `<button class="btn peq pri" onclick="ligarAula('videos',${v.id},${js(v.titulo)},${js(v.materia || '')})">🔗 Ligar à aula</button>`}</td>
     <td>${esc(v.materia)}</td><td class="dica">${fmtData(v.criado_em)}</td><td class="dica">${fmtTam(v.tamanho)}</td>
     <td><button class="btn peq perigo" onclick="apagarVideo(${v.id})">Apagar</button></td></tr>`).join('')}</table></div>` : '<div class="vazio">Nenhum vídeo gravado ainda. Na aula, clique em <b>Gravar vídeo</b> na extensão.</div>'}`;
 };
+// ligar um vídeo ou PDF que ficou "no limbo" a uma aula do cronograma
+async function ligarAula(tipo, id, titulo, materia) {
+  abrirModal(`<h2>🔗 Ligar à aula do cronograma</h2>
+  <p class="dica">${tipo === 'videos' ? 'Vídeo' : 'Arquivo'}: <b>${esc(titulo)}</b>${materia ? ' · ' + esc(materia) : ''}</p>
+  <form class="linha" onsubmit="event.preventDefault(); buscarAulasLigar(${js(tipo)}, ${id}, ${js(materia)})"><input type="search" id="buscaAula" value="${esc(titulo)}" placeholder="Digite parte do título da aula"><button class="btn">🔎 Buscar</button></form>
+  ${tipo === 'videos' ? '<label style="display:flex;gap:8px;align-items:center;font-weight:normal;margin:8px 0"><input type="checkbox" id="ligEstudada" style="width:auto" checked> Marcar a aula como estudada (no dia da gravação)</label>' : ''}
+  <div id="sugAulas" class="dica">Procurando as aulas mais parecidas…</div>`);
+  buscarAulasLigar(tipo, id, materia);
+}
+async function buscarAulasLigar(tipo, id, materia) {
+  const q = $('#buscaAula').value.trim();
+  const l = await api(`aulas/sugerir?titulo=${enc(q)}&materia=${enc(materia || '')}`);
+  $('#sugAulas').innerHTML = l.length ? l.map((a) => `<div class="dia-aula linha" style="justify-content:space-between">
+    <span><b>${esc(a.materia || '')}</b> — ${esc(a.titulo)} <span class="dica">· ${a.semana ? 'Semana ' + a.semana : 'Extras'} ${esc(a.dia || '')} · ${esc(a.curso)}${a.estudada ? ' · ✅' : ''}${a.videos ? ' · 🎬 ' + a.videos : ''}</span></span>
+    <button class="btn peq pri" onclick="confirmarLigar(${js(tipo)}, ${id}, ${a.id})">Ligar</button></div>`).join('')
+    : '<div class="vazio">Nenhuma aula parecida. Digite outra parte do título — ou capture no Prodez a semana dessa aula (o cronograma precisa ter a aula).</div>';
+}
+async function confirmarLigar(tipo, id, aula) {
+  await api(`${tipo}/${id}/aula`, { json: { aula_id: aula, estudada: !!$('#ligEstudada')?.checked } });
+  fecharModal(); navegar();
+}
+
 async function apagarVideo(id) { if (confirm('Apagar este vídeo do pendrive?')) { await api('videos/' + id, { method: 'DELETE' }); navegar(); } }
 
 // ---------------- Professor IA ----------------

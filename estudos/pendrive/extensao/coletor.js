@@ -947,5 +947,20 @@
     return { ligado: obs.ligado, enviados: obs.enviados };
   }
 
+  // lembra o card da aula que você clicou no cronograma: se o título da página da aula for diferente,
+  // o gravador e o "Baixar materiais" ainda sabem qual aula é
+  let apCache = null;
+  aprendidos().then((x) => { apCache = x; }).catch(() => {});
+  if (!window.__estudosClique) document.addEventListener('click', (ev) => {
+    try {
+      if (!apCache || !/^https?:/.test(location.href)) return;
+      const card = cardsDeAula(apCache).find((c) => c.contains(ev.target));
+      if (!card) return;
+      const p = partesDaAula(card);
+      if (p.titulo) chrome.storage.local.set({ aulaClicada: { titulo: p.titulo, materia: p.materia || '', t: Date.now(), host: location.host } });
+    } catch {}
+  }, true);
+  window.__estudosClique = true;
+
   window.__estudos = { cursoInfo, lerPainel, lerCronograma, lerTodasSemanas, listarModulos, clicarModulo, clicarAula, lerMateriais, clicarProximaAula, diagnostico, ensinar, baixarAqui, lerFlashcard, proximoFlashcard, observarFlashcards };
 })();

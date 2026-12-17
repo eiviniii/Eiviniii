@@ -145,8 +145,22 @@ TEMPO ......... Nas questoes um relogio conta o tempo de cada uma
                 mostra tempo total e medio; o tempo entra no Painel.
 
 ----------------------------------------------------------
-12) NOVIDADES DA VERSAO 1.7 (ate 1.7.4)
+12) NOVIDADES DA VERSAO 1.7 (ate 1.7.5)
 ----------------------------------------------------------
+1.7.5 ......... PDFs voltaram a descer: quando o site manda o PDF por
+                um endereco sem ".pdf" no nome, o arquivo era recusado
+                ("tipo de arquivo nao aceito"). Agora o tipo e lido pelo
+                conteudo do arquivo, e ele entra na aula certa.
+1.7.5 ......... VIDEOS E PDFs SEM AULA: na pagina Videos (e na lista de
+                arquivos) aparece o botao "Ligar a aula": escolha a aula
+                do cronograma (as mais parecidas aparecem primeiro) e,
+                se quiser, marque a aula como estudada no dia da gravacao.
+                Quando voce captura o cronograma, o sistema tambem tenta
+                ligar sozinho o que ficou sem aula.
+1.7.5 ......... O gravador lembra o card da aula que voce clicou no
+                cronograma: se o titulo da pagina for diferente, ainda
+                acha a aula. Titulos que nao acharem aula ficam anotados
+                em dados\diagnostico\aulas-nao-encontradas.txt.
 1.7.4 ......... RESUMO DO DIA: terminou as aulas do dia? Aba Resumos,
                 cartao "Resumo do dia" (ou o aviso que aparece quando
                 a ultima aula do dia e concluida). A IA junta tudo do
